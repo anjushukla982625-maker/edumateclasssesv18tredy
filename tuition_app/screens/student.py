@@ -1,5 +1,5 @@
-# screens/student.py - student home: Notices, PDFs, Tests (timer, short answers, review, history),
-# Fees, Timetable, Attendance, Videos, Account.
+# screens/student.py - student home: Notices, PDFs, Tests, Timetable, Teachers, Fees,
+# Attendance, Videos, Account.
 import threading
 import time
 import traceback
@@ -7,7 +7,7 @@ import flet as ft
 from services import auth, db, storage
 from screens.theme import (BG, TEXT, MUTED, RED, ACCENT, header, card, section_title,
                            field, primary_button, link_button, section_nav, card_grid,
-                           flush_reveals)
+                           flush_reveals, avatar_widget)
 from screens.notices import notices_view
 from screens import batch2
 
@@ -17,12 +17,16 @@ STUDENT_SECTIONS = [
     ("Notices", ft.Icons.CAMPAIGN),
     ("PDFs", ft.Icons.PICTURE_AS_PDF),
     ("Tests", ft.Icons.QUIZ),
-    ("Fees", ft.Icons.PAYMENT),
     ("Timetable", ft.Icons.SCHEDULE),
+    ("Teachers", ft.Icons.GROUP),
+    ("Fees", ft.Icons.PAYMENT),
     ("Attendance", ft.Icons.EVENT_AVAILABLE),
     ("Videos", ft.Icons.VIDEO_LIBRARY),
     ("Account", ft.Icons.PERSON),
 ]
+
+BROWSER_NO_PATH = ("The browser preview can't send files. "
+                   "Test uploads on the phone app.")
 
 
 def _avatar_url(session):
@@ -31,6 +35,7 @@ def _avatar_url(session):
     try:
         return storage.get_download_link(session["avatar_key"])
     except Exception:
+        traceback.print_exc()
         return None
 
 
@@ -57,8 +62,12 @@ def student_view(page, session, on_logout):
     # ---------- Account fields ----------
     name_f = field("Your name", width=360, value=session["name"])
     avatar_chosen = {"path": None, "ext": None}
-    avatar_status = ft.Text(color=MUTED,
-                            value="Picture: " + ("set" if session.get("avatar_key") else "not set"))
+    avatar_status = ft.Text(
+        color=MUTED if session.get("avatar_key") else RED,
+        value="Picture: set" if session.get("avatar_key")
+        else "Picture: not set. Tap Choose picture, then Save profile.",
+    )
+    avatar_holder = ft.Container()
     email_f = field("Your email", width=360, keyboard_type=ft.KeyboardType.EMAIL)
     current_f = field("Current password", password=True, can_reveal_password=True, width=360)
     new_f = field("New password", password=True, can_reveal_password=True, width=360)
@@ -68,12 +77,24 @@ def student_view(page, session, on_logout):
                                        lambda e: on_logout(), _avatar_url(session))
 
     def on_pick(ev):
-        if ev.files:
-            f = ev.files[0]
-            avatar_chosen["path"] = f.path
-            avatar_chosen["ext"] = f.name.rsplit(".", 1)[-1].lower()
-            avatar_status.value = f"New picture: {f.name}"
+        if not ev.files:
+            avatar_chosen["path"] = None
+            avatar_status.color = RED
+            avatar_status.value = "No picture was selected. Tap Choose picture and pick an image."
             page.update()
+            return
+        f = ev.files[0]
+        if not f.path:
+            avatar_chosen["path"] = None
+            avatar_status.color = RED
+            avatar_status.value = BROWSER_NO_PATH
+            page.update()
+            return
+        avatar_chosen["path"] = f.path
+        avatar_chosen["ext"] = f.name.rsplit(".", 1)[-1].lower()
+        avatar_status.color = MUTED
+        avatar_status.value = f"New picture: {f.name} (tap Save profile)"
+        page.update()
 
     picker = ft.FilePicker(on_result=on_pick)
     page.overlay.clear()
@@ -89,7 +110,13 @@ def student_view(page, session, on_logout):
             db.insert("downloads", {"pdf_id": pdf_id, "user_id": session["uid"]}, token)
         except Exception:
             traceback.print_exc()
-        page.launch_url(storage.get_download_link(key))
+        try:
+            page.launch_url(storage.get_download_link(key))
+        except Exception as ex:
+            traceback.print_exc()
+            msg.color = RED
+            msg.value = f"Could not open the file: {str(ex)[:150]}"
+            page.update()
 
     def draw_pdfs():
         query = (pdf_search.value or "").strip().lower()
@@ -109,7 +136,8 @@ def student_view(page, session, on_logout):
         try:
             pdf_cache[:] = db.select("pdfs", "select=id,title,b2_key&order=created_at.desc", token)
         except Exception as ex:
-            msg.value = f"Could not load files: {ex}"
+            msg.color = RED
+            msg.value = f"Could not load files: {str(ex)[:150]}"
             pdf_cache[:] = []
         draw_pdfs()
 
@@ -130,7 +158,8 @@ def student_view(page, session, on_logout):
                            "select=id,question,question_type,option_a,option_b,option_c,option_d,answer,answer_text&order=id",
                            token)
         except Exception as ex:
-            msg.value = f"Could not load tests: {ex}"
+            msg.color = RED
+            msg.value = f"Could not load tests: {str(ex)[:150]}"
             page.update()
             return
         if not qs:
@@ -178,7 +207,8 @@ def student_view(page, session, on_logout):
                 db.insert("scores", {"user_id": session["uid"], "score": score, "total": len(qs)}, token)
             except Exception as ex:
                 traceback.print_exc()
-                msg.value = f"Could not save your score: {ex}"
+                msg.color = RED
+                msg.value = f"Could not save your score: {str(ex)[:150]}"
 
             test_area.controls.clear()
             test_area.controls.append(ft.Text(f"You scored {score} / {len(qs)}",
@@ -232,7 +262,7 @@ def student_view(page, session, on_logout):
                 history.controls.append(ft.Text(
                     f"{_when(r.get('taken_at'))}   {r['score']} / {r['total']}   ({pct}%)", color=TEXT))
         except Exception as ex:
-            history.controls.append(ft.Text(f"Could not load history: {ex}", color=RED))
+            history.controls.append(ft.Text(f"Could not load history: {str(ex)[:150]}", color=RED))
 
         return [
             card(section_title("Tests"),
@@ -251,6 +281,7 @@ def student_view(page, session, on_logout):
             msg.value = "Enter your name."
             page.update()
             return
+
         key = session.get("avatar_key")
         if avatar_chosen["path"]:
             key = f"avatars/{session['uid']}.{avatar_chosen['ext']}"
@@ -259,25 +290,36 @@ def student_view(page, session, on_logout):
             except Exception as ex:
                 traceback.print_exc()
                 msg.color = RED
-                msg.value = f"Picture upload failed: {ex}"
+                msg.value = f"Picture upload failed: {str(ex)[:200]}"
                 page.update()
                 return
+
         try:
             db.update("profiles", f"id=eq.{session['uid']}",
                       {"full_name": new_name, "avatar_key": key}, token)
         except Exception as ex:
             traceback.print_exc()
             msg.color = RED
-            msg.value = f"Could not save profile: {ex}"
+            msg.value = f"Could not save profile: {str(ex)[:200]}"
             page.update()
             return
+
         session["name"] = new_name
         session["avatar_key"] = key
         avatar_chosen["path"] = None
-        avatar_status.value = "Picture: set"
+        avatar_holder.content = avatar_widget(_avatar_url(session), 96)
         refresh_header()
-        msg.color = ACCENT
-        msg.value = "Profile saved."
+
+        if key:
+            avatar_status.color = MUTED
+            avatar_status.value = "Picture: set"
+            msg.color = ACCENT
+            msg.value = "Profile saved."
+        else:
+            avatar_status.color = RED
+            avatar_status.value = "Picture: not set. Tap Choose picture, then Save profile."
+            msg.color = ACCENT
+            msg.value = "Name saved. No picture was saved because none was chosen."
         page.update()
 
     def change_pw(e):
@@ -309,8 +351,11 @@ def student_view(page, session, on_logout):
         page.update()
 
     def account_view():
+        avatar_holder.content = avatar_widget(_avatar_url(session), 96)
         return [
-            card(section_title("Edit profile"), name_f, avatar_status,
+            card(section_title("Edit profile"),
+                 avatar_holder,
+                 name_f, avatar_status,
                  primary_button("Choose picture", lambda e: picker.pick_files(
                      allow_multiple=False, allowed_extensions=["png", "jpg", "jpeg"]),
                      icon=ft.Icons.IMAGE),
@@ -329,8 +374,9 @@ def student_view(page, session, on_logout):
                                         session.get("class_name")),
         "PDFs": pdfs_view,
         "Tests": tests_view,
-        "Fees": lambda: batch2.fees_student(page, token, session["uid"]),
         "Timetable": lambda: batch2.timetable(page, token, False, show),
+        "Teachers": lambda: batch2.teachers_student(page, token),
+        "Fees": lambda: batch2.fees_student(page, token, session["uid"]),
         "Attendance": lambda: batch2.attendance_student(page, token, session["uid"]),
         "Videos": lambda: batch2.videos(page, token, False, show),
         "Account": account_view,
@@ -341,7 +387,12 @@ def student_view(page, session, on_logout):
         body.controls = [ft.ProgressRing(color=ACCENT)]
         nav_holder.content = section_nav(STUDENT_SECTIONS, show, selected=name)
         page.update()
-        body.controls = builders[name]() + [msg]
+        try:
+            controls = builders[name]() or []
+        except Exception as ex:
+            traceback.print_exc()
+            controls = [ft.Text(f"Could not open {name}: {str(ex)[:200]}", color=RED)]
+        body.controls = list(controls) + [msg]
         page.update()
         flush_reveals(page)
 

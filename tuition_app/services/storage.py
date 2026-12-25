@@ -1,13 +1,11 @@
-# services/storage.py - upload files, check files, and make temporary download links on Backblaze B2.
+# services/storage.py - uploads, checks and deletes use the B2 key. Download links come from
+# the Supabase function "sign-link", so the key is not needed for downloads.
 import boto3
+import requests
 from botocore.config import Config
 from config import (B2_BUCKET, B2_ENDPOINT, B2_KEY_ID, B2_APP_KEY,
-                    LINK_EXPIRY_MINUTES)
+                    SUPABASE_URL, SUPABASE_ANON_KEY)
 
-# Settings for Backblaze B2:
-# - path addressing puts the bucket name in the URL path (the form B2 expects)
-# - signature v4 is what B2's S3 API uses
-# - checksum settings avoid headers that B2 can reject during uploads
 _s3 = boto3.client(
     "s3",
     endpoint_url=B2_ENDPOINT,
@@ -35,9 +33,15 @@ _CONTENT_TYPES = {
     "webm": "video/webm",
 }
 
+_session = {"token": None}
+
+
+def set_token(token):
+    """Called after login so download links are made for the logged-in user."""
+    _session["token"] = token
+
 
 def upload_pdf(local_path, key_name):
-    """key_name is the path inside the bucket, e.g. 'maths/chapter1.pdf'."""
     ext = key_name.rsplit(".", 1)[-1].lower()
     _s3.upload_file(local_path, B2_BUCKET, key_name,
                     ExtraArgs={"ContentType": _CONTENT_TYPES.get(ext, "application/octet-stream")})
@@ -45,12 +49,10 @@ def upload_pdf(local_path, key_name):
 
 
 def upload_file(local_path, key_name):
-    """Same as upload_pdf, for images such as the app logo."""
     return upload_pdf(local_path, key_name)
 
 
 def file_exists(key_name):
-    """True if the file is really in the bucket."""
     try:
         _s3.head_object(Bucket=B2_BUCKET, Key=key_name)
         return True
@@ -58,16 +60,11 @@ def file_exists(key_name):
         return False
 
 
-def get_download_link(key_name):
-    return _s3.generate_presigned_url(
-        "get_object",
-        Params={"Bucket": B2_BUCKET, "Key": key_name},
-        ExpiresIn=LINK_EXPIRY_MINUTES * 60,
-    )
+def delete_file(key_name):
+    _s3.delete_object(Bucket=B2_BUCKET, Key=key_name)
 
 
 def check_connection():
-    """Returns (ok, message). Used by the driver's System check."""
     try:
         _s3.list_objects_v2(Bucket=B2_BUCKET, MaxKeys=1)
         return True, "Connected to storage"
@@ -75,6 +72,17 @@ def check_connection():
         return False, str(ex)[:150]
 
 
-def delete_file(key_name):
-    """Removes a file from Backblaze."""
-    _s3.delete_object(Bucket=B2_BUCKET, Key=key_name)
+def get_download_link(key_name):
+    """Asks the Supabase function for a one-hour link. Raises an error if it fails."""
+    token = _session["token"] or SUPABASE_ANON_KEY
+    r = requests.post(
+        f"{SUPABASE_URL}/functions/v1/sign-link",
+        headers={"apikey": SUPABASE_ANON_KEY,
+                 "Authorization": f"Bearer {token}",
+                 "Content-Type": "application/json"},
+        json={"key": key_name},
+        timeout=20,
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"Could not get the link ({r.status_code}): {r.text[:150]}")
+    return r.json()["url"]

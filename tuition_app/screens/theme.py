@@ -1,6 +1,7 @@
-# screens/theme.py - shared colors and small styled widgets so every screen looks the same.
-# If assets/banner.png exists, the top bar uses it as a picture background.
+# screens/theme.py - shared colors, widgets, the header with a round photo, and animations.
 import os
+import threading as _threading
+import time as _time
 import flet as ft
 
 BG = "#1d2566"
@@ -14,14 +15,28 @@ RED = "#ff6b6b"
 BANNER_FILE = "banner.png"
 HAS_BANNER = os.path.exists(os.path.join("assets", BANNER_FILE))
 
+PENDING = []   # boxes waiting to slide in after a section is shown
+
+
+def avatar_widget(url, size=48):
+    """Round photo. Shows the picture if there is one, otherwise a person icon."""
+    if url:
+        content = ft.Image(src=url, width=size, height=size, fit=ft.ImageFit.COVER)
+    else:
+        content = ft.Icon(ft.Icons.PERSON, color=TEXT, size=size * 0.6)
+    return ft.Container(
+        content=content,
+        width=size,
+        height=size,
+        border_radius=size / 2,
+        bgcolor="#2a3a8c",
+        alignment=ft.alignment.center,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+    )
+
 
 def header(title, subtitle, on_logout=None, avatar_url=None):
-    """Top bar with a banner picture (if assets/banner.png exists), the user's picture, and logout."""
-    if avatar_url:
-        avatar = ft.CircleAvatar(foreground_image_src=avatar_url, radius=24)
-    else:
-        avatar = ft.CircleAvatar(content=ft.Icon(ft.Icons.PERSON, color=TEXT),
-                                 radius=24, bgcolor="#2a3a8c")
+    """Top bar with the user's photo, name, and logout."""
     right = []
     if on_logout:
         right.append(ft.IconButton(icon=ft.Icons.LOGOUT, icon_color=TEXT,
@@ -39,18 +54,13 @@ def header(title, subtitle, on_logout=None, avatar_url=None):
     return ft.Container(
         content=ft.Row(
             [
-                ft.Container(
-                    content=ft.Row([
-                        avatar,
-                        ft.Column([
-                            ft.Text(title, size=20, weight=ft.FontWeight.BOLD, color=TEXT),
-                            ft.Text(subtitle, size=13, color=MUTED),
-                        ], spacing=0),
-                    ]),
-                    bgcolor="#66000000" if HAS_BANNER else None,
-                    border_radius=12,
-                    padding=ft.padding.symmetric(horizontal=10, vertical=6),
-                ),
+                ft.Row([
+                    avatar_widget(avatar_url, 48),
+                    ft.Column([
+                        ft.Text(title, size=20, weight=ft.FontWeight.BOLD, color=TEXT),
+                        ft.Text(subtitle, size=13, color=MUTED),
+                    ], spacing=0),
+                ]),
                 ft.Row(right),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -132,12 +142,6 @@ def card_grid():
 
 
 # ---------- Animations ----------
-import threading as _threading
-import time as _time
-
-PENDING = []   # boxes waiting to slide in after a section is shown
-
-
 def anim_box(content, dx=0, dy=0, opacity=1.0, duration=600):
     """Wraps a control so it can slide (offset) and fade (opacity) smoothly."""
     return ft.Container(
@@ -158,7 +162,7 @@ def reveal(box, dx=0, dy=0, opacity=1.0):
 
 
 def play(page, steps):
-    """steps: list of (delay_seconds, function). Runs in the background so the screen keeps working."""
+    """steps: list of (delay_seconds, function). Runs in the background."""
     def run():
         for delay, fn in steps:
             _time.sleep(delay)

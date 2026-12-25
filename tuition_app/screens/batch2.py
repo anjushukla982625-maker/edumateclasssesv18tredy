@@ -1,14 +1,15 @@
-# screens/batch2.py - timetable, fees, attendance, and video library (videos uploaded to Backblaze).
+# screens/batch2.py - timetable, fees, attendance (by class), videos, and teachers (with photos).
 import datetime
 import traceback
 import uuid
 import flet as ft
 from services import db, storage
-from screens.theme import card, field, primary_button, section_title, TEXT, MUTED, RED, ACCENT, FIELD
+from screens.theme import (card, field, primary_button, section_title, avatar_widget,
+                           TEXT, MUTED, RED, ACCENT, FIELD)
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 SUBJECT_CHOICES = ["Maths", "Physics", "Chemistry", "Biology", "Science", "English", "Other"]
-ATTENDANCE_STATE = {"date": datetime.date.today().isoformat()}
+ATTENDANCE_STATE = {"date": datetime.date.today().isoformat(), "class": None}
 VIDEO_TYPES = ["mp4", "m4v", "mov", "webm"]
 
 
@@ -141,6 +142,50 @@ def timetable(page, token, can_edit, rerender, uid=None, teacher_name=None):
     return out
 
 
+# ---------- Teachers (students see photo, name and subjects) ----------
+def teachers_student(page, token):
+    out = [section_title("Teachers")]
+    try:
+        teachers = db.select("profiles", "select=id,full_name,avatar_key&role=eq.teacher&order=full_name", token)
+        subjects = db.select("subjects", "select=subject,class_name,day,start_time,teacher_id", token)
+    except Exception as ex:
+        return out + [_err(ex)]
+
+    if not teachers:
+        out.append(ft.Text("No teachers yet.", color=MUTED))
+        return out
+
+    for t in teachers:
+        url = None
+        if t.get("avatar_key"):
+            try:
+                url = storage.get_download_link(t["avatar_key"])
+            except Exception:
+                traceback.print_exc()
+                url = None
+
+        mine = [s for s in subjects if s.get("teacher_id") == t["id"]]
+        lines = [
+            f"{s['subject']}  ·  {s.get('class_name') or ''}  ·  "
+            f"{s.get('day') or 'day not set'} {s.get('start_time') or ''}".strip()
+            for s in mine
+        ] or ["No subjects added yet."]
+
+        out.append(card(
+            ft.Row([
+                avatar_widget(url, 64),
+                ft.Column([
+                    ft.Text(t.get("full_name") or "Teacher", size=18,
+                            weight=ft.FontWeight.BOLD, color=TEXT),
+                    ft.Text("Teacher", size=12, color=MUTED),
+                ], spacing=2),
+            ], spacing=14),
+            ft.Text("Subjects", size=13, weight=ft.FontWeight.BOLD, color=ACCENT),
+            *[ft.Text(line, color=TEXT) for line in lines],
+        ))
+    return out
+
+
 # ---------- Fees ----------
 def fees_staff(page, token, rerender):
     out = [section_title("Fees")]
@@ -238,16 +283,36 @@ def fees_student(page, token, uid):
     return out
 
 
-# ---------- Attendance ----------
+# ---------- Attendance (filtered by class) ----------
 def attendance_staff(page, token, rerender):
     out = [section_title("Attendance")]
     try:
-        students = db.select("profiles", "select=id,full_name&role=eq.student&order=full_name", token)
+        students = db.select("profiles",
+                             "select=id,full_name,class_name&role=eq.student&order=full_name", token)
     except Exception as ex:
         return out + [_err(ex)]
 
+    classes = sorted({s["class_name"] for s in students if s.get("class_name")})
+    if not classes:
+        out.append(card(section_title("Attendance"),
+                        ft.Text("No student has a class yet. Set class_name in Supabase profiles.",
+                                color=MUTED)))
+        return out
+
+    chosen_class = ATTENDANCE_STATE.get("class")
+    if chosen_class not in classes:
+        chosen_class = classes[0]
+        ATTENDANCE_STATE["class"] = chosen_class
+
+    def class_changed(e):
+        ATTENDANCE_STATE["class"] = class_dd.value
+        rerender("Attendance")
+
+    class_dd = ft.Dropdown(
+        label="Class", width=360, border_radius=12, bgcolor=FIELD, color=TEXT, value=chosen_class,
+        options=[ft.dropdown.Option(c) for c in classes], on_change=class_changed,
+    )
     date_f = field("Date (YYYY-MM-DD)", width=360, value=ATTENDANCE_STATE["date"])
-    class_f = field("Class, e.g. Class 10", width=360)
 
     def date_changed(e):
         ATTENDANCE_STATE["date"] = (date_f.value or "").strip()
@@ -255,9 +320,10 @@ def attendance_staff(page, token, rerender):
 
     date_f.on_submit = date_changed
     out.append(card(
-        section_title("Choose the day"),
-        date_f, class_f,
-        ft.Text("Type the date and press Enter, then mark each student.", color=MUTED, size=12),
+        section_title("Choose the class and day"),
+        class_dd, date_f,
+        ft.Text("Pick the class, type the date and press Enter, then mark each student.",
+                color=MUTED, size=12),
     ))
 
     day = ATTENDANCE_STATE["date"]
@@ -272,15 +338,15 @@ def attendance_staff(page, token, rerender):
             try:
                 db.delete("attendance", f"student_id=eq.{sid}&class_date=eq.{day}", token)
                 db.insert("attendance", {"student_id": sid, "class_date": day,
-                                         "class_name": class_f.value.strip() or None,
-                                         "status": value}, token)
+                                         "class_name": chosen_class, "status": value}, token)
             except Exception:
                 traceback.print_exc()
             rerender("Attendance")
         return handler
 
+    class_students = [s for s in students if s.get("class_name") == chosen_class]
     items = []
-    for s in students:
+    for s in class_students:
         current = status_of.get(s["id"])
         buttons = ft.Row([
             ft.TextButton("Present", on_click=mark(s["id"], "present"),
@@ -290,8 +356,8 @@ def attendance_staff(page, token, rerender):
         ])
         items.append(_row(ft.Icons.PERSON, ACCENT, s.get("full_name") or "Unnamed",
                           f"Marked: {current.title() if current else 'not yet'}", trailing=buttons))
-    out.append(card(section_title(f"Students on {day}"),
-                    *(items or [ft.Text("No students yet.", color=MUTED)])))
+    out.append(card(section_title(f"{chosen_class} on {day}"),
+                    *(items or [ft.Text("No students in this class.", color=MUTED)])))
     return out
 
 
@@ -331,12 +397,24 @@ def videos(page, token, can_post, rerender):
         status = ft.Text(color=MUTED)
 
         def on_pick(ev):
-            if ev.files:
-                picked["path"] = ev.files[0].path
-                picked["name"] = ev.files[0].name
-                status.color = TEXT
-                status.value = f"Selected: {picked['name']}"
+            if not ev.files:
+                picked["path"] = None
+                status.color = RED
+                status.value = "No video was selected. Tap Choose video file and pick one."
                 page.update()
+                return
+            f = ev.files[0]
+            if not f.path:
+                picked["path"] = None
+                status.color = RED
+                status.value = "The browser preview can't send files. Test uploads on the phone app."
+                page.update()
+                return
+            picked["path"] = f.path
+            picked["name"] = f.name
+            status.color = TEXT
+            status.value = f"Selected: {f.name}"
+            page.update()
 
         picker = ft.FilePicker(on_result=on_pick)
         picker.data = "video_picker"
@@ -346,9 +424,14 @@ def videos(page, token, can_post, rerender):
         subj_f = field("Subject", width=360)
 
         def upload(e):
-            if not (title_f.value and picked["path"]):
+            if not picked["path"]:
                 status.color = RED
-                status.value = "Pick a video file and enter a title."
+                status.value = "No video to upload. Tap Choose video file and pick one first."
+                page.update()
+                return
+            if not (title_f.value or "").strip():
+                status.color = RED
+                status.value = "Enter a title for this video."
                 page.update()
                 return
             ext = picked["name"].rsplit(".", 1)[-1].lower()
