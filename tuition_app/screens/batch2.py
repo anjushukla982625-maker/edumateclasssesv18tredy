@@ -1,12 +1,15 @@
-# screens/batch2.py - fees, timetable, attendance, and video library.
+# screens/batch2.py - timetable, fees, attendance, and video library (videos uploaded to Backblaze).
 import datetime
 import traceback
+import uuid
 import flet as ft
-from services import db
+from services import db, storage
 from screens.theme import card, field, primary_button, section_title, TEXT, MUTED, RED, ACCENT, FIELD
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+SUBJECT_CHOICES = ["Maths", "Physics", "Chemistry", "Biology", "Science", "English", "Other"]
 ATTENDANCE_STATE = {"date": datetime.date.today().isoformat()}
+VIDEO_TYPES = ["mp4", "m4v", "mov", "webm"]
 
 
 def _row(icon, color, title, *lines, trailing=None):
@@ -39,73 +42,101 @@ def _dropdown(label, options, width=360):
     )
 
 
-# ---------- Timetable (teachers and drivers edit; students read) ----------
-def timetable(page, token, can_edit, rerender):
+def _warning_note(text):
+    return ft.Container(
+        padding=10,
+        border_radius=10,
+        bgcolor="#3a2a00",
+        content=ft.Row([
+            ft.Icon(ft.Icons.WARNING_AMBER, color="#ffb300"),
+            ft.Text(text, color="#ffe082", size=13, expand=True),
+        ]),
+    )
+
+
+# ---------- Timetable (teachers add their own classes; students read) ----------
+def timetable(page, token, can_edit, rerender, uid=None, teacher_name=None):
     out = [section_title("Timetable")]
-    if can_edit:
+
+    if can_edit and uid:
+        subject_dd = _dropdown("Subject", SUBJECT_CHOICES)
+        other_f = field("Other subject name (only if Other)", width=360)
+        class_f = field("Class, e.g. Class 10", width=360)
         day_dd = _dropdown("Day", DAYS)
         time_f = field("Start time, e.g. 10:00", width=360)
-        subj_f = field("Subject", width=360)
-        class_f = field("Class, e.g. Class 10", width=360)
-        teacher_f = field("Teacher name", width=360)
         status = ft.Text(color=MUTED)
 
         def add(e):
-            if not (day_dd.value and time_f.value and subj_f.value and class_f.value):
+            subject = other_f.value.strip() if subject_dd.value == "Other" else subject_dd.value
+            if not (subject and class_f.value and day_dd.value and time_f.value):
                 status.color = RED
-                status.value = "Fill in day, time, subject and class."
+                status.value = "Fill in subject, class, day and time."
                 page.update()
                 return
             try:
-                db.insert("timetable", {
+                db.insert("subjects", {
+                    "subject": subject,
+                    "class_name": class_f.value.strip(),
                     "day": day_dd.value,
                     "start_time": time_f.value.strip(),
-                    "subject": subj_f.value.strip(),
-                    "class_name": class_f.value.strip(),
-                    "teacher_name": teacher_f.value.strip(),
+                    "teacher_name": teacher_name or "Teacher",
+                    "teacher_id": uid,
                 }, token)
             except Exception as ex:
+                traceback.print_exc()
                 status.color = RED
-                status.value = f"Could not add: {ex}"
+                status.value = f"Could not add: {str(ex)[:150]}"
                 page.update()
                 return
             rerender("Timetable")
 
         out.append(card(
-            section_title("Add a class"),
-            day_dd, time_f, subj_f, class_f, teacher_f, status,
+            section_title("Add my class"),
+            subject_dd, other_f, class_f, day_dd, time_f, status,
             primary_button("Add to timetable", add, icon=ft.Icons.ADD),
         ))
 
     try:
-        rows = db.select("timetable",
-                         "select=id,day,start_time,subject,class_name,teacher_name&order=start_time",
+        rows = db.select("subjects",
+                         "select=id,subject,class_name,teacher_name,teacher_id,day,start_time",
                          token)
     except Exception as ex:
         out.append(_err(ex))
         return out
 
     if not rows:
-        out.append(ft.Text("No classes yet.", color=MUTED))
-    for day in DAYS:
-        day_rows = [r for r in rows if r["day"] == day]
+        out.append(ft.Text("No classes added yet.", color=MUTED))
+        return out
+
+    order = DAYS + ["Not scheduled"]
+    for day in order:
+        day_rows = [r for r in rows if (r.get("day") or "Not scheduled") == day]
         if not day_rows:
             continue
+        day_rows.sort(key=lambda r: r.get("start_time") or "")
         items = []
         for r in day_rows:
             def delete(e, rid=r["id"]):
                 try:
-                    db.delete("timetable", f"id=eq.{rid}", token)
+                    db.delete("subjects", f"id=eq.{rid}", token)
                 except Exception:
                     traceback.print_exc()
                 rerender("Timetable")
 
-            trailing = (ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED, on_click=delete)
-                        if can_edit else None)
-            items.append(_row(ft.Icons.SCHEDULE, ACCENT,
-                              f"{r['start_time']}  {r['subject']}",
-                              f"{r['class_name']}  ·  {r.get('teacher_name') or ''}",
-                              trailing=trailing))
+            mine = bool(can_edit and uid and r.get("teacher_id") == uid)
+            trailing = (ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED,
+                                      tooltip="Remove", on_click=delete)
+                        if mine else None)
+            when = " at ".join(x for x in [r.get("day"), r.get("start_time")] if x) or "Time not set"
+            title = f"{r['subject']}  ·  {r.get('class_name') or ''}".strip(" ·")
+            items.append(_row(
+                ft.Icons.MENU_BOOK,
+                ACCENT,
+                title,
+                f"Teacher: {r.get('teacher_name') or 'Not set'}",
+                when,
+                trailing=trailing,
+            ))
         out.append(card(section_title(day), *items))
     return out
 
@@ -288,57 +319,101 @@ def attendance_student(page, token, uid):
     return out
 
 
-# ---------- Video library (links to YouTube unlisted videos) ----------
+# ---------- Video library (videos uploaded to Backblaze) ----------
 def videos(page, token, can_post, rerender):
     out = [section_title("Video lessons")]
+
     if can_post:
-        title_f = field("Title", width=360)
-        subj_f = field("Subject", width=360)
-        url_f = field("YouTube link (unlisted)", width=360)
+        # Keep only one video file picker on the page.
+        for c in [c for c in page.overlay if getattr(c, "data", None) == "video_picker"]:
+            page.overlay.remove(c)
+        picked = {"path": None, "name": None}
         status = ft.Text(color=MUTED)
 
-        def add(e):
-            if not (title_f.value and url_f.value):
+        def on_pick(ev):
+            if ev.files:
+                picked["path"] = ev.files[0].path
+                picked["name"] = ev.files[0].name
+                status.color = TEXT
+                status.value = f"Selected: {picked['name']}"
+                page.update()
+
+        picker = ft.FilePicker(on_result=on_pick)
+        picker.data = "video_picker"
+        page.overlay.append(picker)
+
+        title_f = field("Title", width=360)
+        subj_f = field("Subject", width=360)
+
+        def upload(e):
+            if not (title_f.value and picked["path"]):
                 status.color = RED
-                status.value = "Enter a title and a link."
+                status.value = "Pick a video file and enter a title."
                 page.update()
                 return
+            ext = picked["name"].rsplit(".", 1)[-1].lower()
+            if ext not in VIDEO_TYPES:
+                status.color = RED
+                status.value = "Use an mp4, mov, m4v or webm file."
+                page.update()
+                return
+            key = f"videos/{uuid.uuid4().hex}.{ext}"
+            status.color = MUTED
+            status.value = "Uploading video... this can take a few minutes."
+            page.update()
             try:
+                storage.upload_file(picked["path"], key)
                 db.insert("videos", {"title": title_f.value.strip(),
                                      "subject": subj_f.value.strip() or None,
-                                     "url": url_f.value.strip()}, token)
+                                     "b2_key": key}, token)
             except Exception as ex:
+                traceback.print_exc()
                 status.color = RED
-                status.value = f"Could not add: {ex}"
+                status.value = f"Upload failed: {str(ex)[:200]}"
                 page.update()
                 return
             rerender("Videos")
 
-        out.append(card(section_title("Add a video"), title_f, subj_f, url_f, status,
-                        primary_button("Add video", add, icon=ft.Icons.ADD)))
+        out.append(card(
+            section_title("Upload a video"),
+            _warning_note("Convert to MP4 before uploading. Other formats may not play on phones."),
+            title_f, subj_f,
+            primary_button("Choose video file", lambda e: picker.pick_files(
+                allow_multiple=False, allowed_extensions=VIDEO_TYPES), icon=ft.Icons.VIDEO_FILE),
+            status,
+            primary_button("Upload video", upload, icon=ft.Icons.UPLOAD_FILE),
+        ))
 
     try:
-        rows = db.select("videos", "select=id,title,subject,url&order=created_at.desc", token)
+        rows = db.select("videos", "select=id,title,subject,url,b2_key&order=created_at.desc", token)
     except Exception as ex:
         return out + [_err(ex)]
 
     items = []
     for v in rows:
-        def open_video(e, url=v["url"]):
-            page.launch_url(url)
-
-        def delete(e, vid=v["id"]):
+        def open_video(e, key=v.get("b2_key"), url=v.get("url")):
             try:
+                page.launch_url(storage.get_download_link(key) if key else url)
+            except Exception:
+                traceback.print_exc()
+
+        def delete(e, vid=v["id"], key=v.get("b2_key")):
+            try:
+                if key:
+                    storage.delete_file(key)
                 db.delete("videos", f"id=eq.{vid}", token)
             except Exception:
                 traceback.print_exc()
             rerender("Videos")
 
-        buttons = [ft.IconButton(icon=ft.Icons.PLAY_ARROW, icon_color=ACCENT, on_click=open_video)]
+        buttons = [ft.IconButton(icon=ft.Icons.PLAY_ARROW, icon_color=ACCENT,
+                                 tooltip="Play", on_click=open_video)]
         if can_post:
-            buttons.append(ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED, on_click=delete))
+            buttons.append(ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED,
+                                         tooltip="Delete", on_click=delete))
         items.append(_row(ft.Icons.VIDEO_LIBRARY, ACCENT, v["title"], v.get("subject") or "",
                           trailing=ft.Row(buttons, spacing=0)))
     out.append(card(section_title("Videos"),
-                    *(items or [ft.Text("No videos yet.", color=MUTED)])))
+                    *(items or [ft.Text("No videos yet.", color=MUTED)]),
+                    primary_button("Refresh", lambda e: rerender("Videos"), icon=ft.Icons.REFRESH)))
     return out
