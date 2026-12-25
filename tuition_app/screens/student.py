@@ -1,0 +1,320 @@
+# screens/student.py - student home: Notices, PDFs (search), Tests (history and answer review), Account.
+import traceback
+import flet as ft
+from services import auth, db, storage
+from screens.theme import (BG, TEXT, MUTED, RED, ACCENT, header, card, section_title,
+                           field, primary_button, link_button, section_nav, card_grid,
+                           flush_reveals)
+from screens.notices import notices_view
+
+STUDENT_SECTIONS = [
+    ("Notices", ft.Icons.CAMPAIGN),
+    ("PDFs", ft.Icons.PICTURE_AS_PDF),
+    ("Tests", ft.Icons.QUIZ),
+    ("Account", ft.Icons.PERSON),
+]
+
+
+def _avatar_url(session):
+    if not session.get("avatar_key"):
+        return None
+    try:
+        return storage.get_download_link(session["avatar_key"])
+    except Exception:
+        return None
+
+
+def _when(ts):
+    return (ts or "")[:16].replace("T", " ")
+
+
+def student_view(page, session, on_logout):
+    page.clean()
+    page.bgcolor = BG
+    token = session["token"]
+    msg = ft.Text(color=RED)
+    body = card_grid()
+    nav_holder = ft.Container()
+    header_holder = ft.Container()
+
+    # ---------- Account fields ----------
+    name_f = field("Your name", width=360, value=session["name"])
+    avatar_chosen = {"path": None, "ext": None}
+    avatar_status = ft.Text(color=MUTED,
+                            value="Picture: " + ("set" if session.get("avatar_key") else "not set"))
+    email_f = field("Your email", width=360, keyboard_type=ft.KeyboardType.EMAIL)
+    current_f = field("Current password", password=True, can_reveal_password=True, width=360)
+    new_f = field("New password", password=True, can_reveal_password=True, width=360)
+
+    def refresh_header():
+        header_holder.content = header(f"Welcome, {session['name']}", "Student",
+                                       lambda e: on_logout(), _avatar_url(session))
+
+    def on_pick(ev):
+        if ev.files:
+            f = ev.files[0]
+            avatar_chosen["path"] = f.path
+            avatar_chosen["ext"] = f.name.rsplit(".", 1)[-1].lower()
+            avatar_status.value = f"New picture: {f.name}"
+            page.update()
+
+    picker = ft.FilePicker(on_result=on_pick)
+    page.overlay.clear()
+    page.overlay.append(picker)
+
+    # ---------- PDFs (with search) ----------
+    pdf_search = field("Search by title or subject", width=360)
+    pdf_list = ft.Column(spacing=8)
+    pdf_cache = []
+
+    def open_pdf(pdf_id, key):
+        try:
+            db.insert("downloads", {"pdf_id": pdf_id, "user_id": session["uid"]}, token)
+        except Exception:
+            traceback.print_exc()
+        page.launch_url(storage.get_download_link(key))
+
+    def draw_pdfs():
+        query = (pdf_search.value or "").strip().lower()
+        shown = [p for p in pdf_cache
+                 if not query or query in p["title"].lower() or query in p["b2_key"].lower()]
+        pdf_list.controls = []
+        if not pdf_cache:
+            pdf_list.controls.append(ft.Text("No files yet.", color=MUTED))
+        elif not shown:
+            pdf_list.controls.append(ft.Text("No match for your search.", color=MUTED))
+        for p in shown:
+            pdf_list.controls.append(primary_button(
+                p["title"],
+                lambda e, i=p["id"], k=p["b2_key"]: open_pdf(i, k),
+                icon=ft.Icons.PICTURE_AS_PDF,
+                color="#e05a00",
+            ))
+
+    def load_pdfs():
+        try:
+            pdf_cache[:] = db.select("pdfs", "select=id,title,b2_key&order=created_at.desc", token)
+        except Exception as ex:
+            msg.value = f"Could not load files: {ex}"
+            pdf_cache[:] = []
+        draw_pdfs()
+
+    pdf_search.on_change = lambda e: draw_pdfs()
+
+    def pdfs_view():
+        load_pdfs()
+        return [card(
+            section_title("Study PDFs"),
+            pdf_search,
+            pdf_list,
+            primary_button("Refresh", lambda e: show("PDFs"), icon=ft.Icons.REFRESH),
+        )]
+
+    # ---------- Tests (start, answer review, history) ----------
+    test_area = ft.Column(spacing=10)
+
+    def start_test(e):
+        test_area.controls.clear()
+        try:
+            qs = db.select("questions",
+                           "select=id,question,option_a,option_b,option_c,option_d,answer&order=id",
+                           token)
+        except Exception as ex:
+            msg.value = f"Could not load tests: {ex}"
+            page.update()
+            return
+
+        if not qs:
+            test_area.controls.append(ft.Text("No questions yet.", color=MUTED))
+            page.update()
+            return
+
+        answers = {}
+
+        def choose(q_id):
+            def handler(ev):
+                answers[q_id] = ev.control.value
+            return handler
+
+        for number, q in enumerate(qs, start=1):
+            test_area.controls.append(
+                ft.Text(f"{number}. {q['question']}", weight=ft.FontWeight.BOLD, color=TEXT))
+            test_area.controls.append(ft.RadioGroup(
+                on_change=choose(q["id"]),
+                content=ft.Column([
+                    ft.Radio(value=letter,
+                             label=f"{letter.upper()}) {q['option_' + letter]}",
+                             label_style=ft.TextStyle(color=TEXT))
+                    for letter in ("a", "b", "c", "d")
+                ]),
+            ))
+
+        def submit(ev):
+            score = sum(1 for q in qs if answers.get(q["id"]) == q["answer"])
+            try:
+                db.insert("scores", {"user_id": session["uid"], "score": score,
+                                     "total": len(qs)}, token)
+            except Exception as ex:
+                traceback.print_exc()
+                msg.value = f"Could not save your score: {ex}"
+
+            test_area.controls.clear()
+            test_area.controls.append(ft.Text(f"You scored {score} / {len(qs)}",
+                                              size=22, weight=ft.FontWeight.BOLD, color=ACCENT))
+            test_area.controls.append(section_title("Answer review"))
+            for number, q in enumerate(qs, start=1):
+                mine = answers.get(q["id"])
+                right = mine == q["answer"]
+                your_text = (f"{mine.upper()}) {q['option_' + mine]}" if mine else "not answered")
+                correct_text = f"{q['answer'].upper()}) {q['option_' + q['answer']]}"
+                test_area.controls.append(card(
+                    ft.Text(f"{number}. {q['question']}", weight=ft.FontWeight.BOLD, color=TEXT),
+                    ft.Text(("Correct" if right else "Wrong") + f". Your answer: {your_text}",
+                            color=ACCENT if right else RED),
+                    ft.Text(f"Correct answer: {correct_text}", color=MUTED),
+                ))
+            page.update()
+
+        test_area.controls.append(primary_button("Submit answers", submit, icon=ft.Icons.CHECK))
+        page.update()
+
+    def tests_view():
+        history = ft.Column(spacing=6)
+        try:
+            rows = db.select("scores",
+                             f"select=score,total,taken_at&user_id=eq.{session['uid']}&order=taken_at.desc",
+                             token)
+            if not rows:
+                history.controls.append(ft.Text("No tests taken yet.", color=MUTED))
+            for r in rows:
+                pct = round(100 * r["score"] / r["total"]) if r["total"] else 0
+                history.controls.append(ft.Text(
+                    f"{_when(r.get('taken_at'))}   {r['score']} / {r['total']}   ({pct}%)",
+                    color=TEXT))
+        except Exception as ex:
+            history.controls.append(ft.Text(f"Could not load history: {ex}", color=RED))
+
+        return [
+            card(
+                section_title("Tests"),
+                primary_button("Start test", start_test, icon=ft.Icons.QUIZ),
+                test_area,
+            ),
+            card(
+                section_title("My test history"),
+                history,
+                primary_button("Refresh", lambda e: show("Tests"), icon=ft.Icons.REFRESH),
+            ),
+        ]
+
+    # ---------- Account ----------
+    def save_profile(e):
+        new_name = (name_f.value or "").strip()
+        if not new_name:
+            msg.color = RED
+            msg.value = "Enter your name."
+            page.update()
+            return
+
+        key = session.get("avatar_key")
+        if avatar_chosen["path"]:
+            key = f"avatars/{session['uid']}.{avatar_chosen['ext']}"
+            try:
+                storage.upload_file(avatar_chosen["path"], key)
+            except Exception as ex:
+                traceback.print_exc()
+                msg.color = RED
+                msg.value = f"Picture upload failed: {ex}"
+                page.update()
+                return
+        try:
+            db.update("profiles", f"id=eq.{session['uid']}",
+                      {"full_name": new_name, "avatar_key": key}, token)
+        except Exception as ex:
+            traceback.print_exc()
+            msg.color = RED
+            msg.value = f"Could not save profile: {ex}"
+            page.update()
+            return
+
+        session["name"] = new_name
+        session["avatar_key"] = key
+        avatar_chosen["path"] = None
+        avatar_status.value = "Picture: set"
+        refresh_header()
+        msg.color = ACCENT
+        msg.value = "Profile saved."
+        page.update()
+
+    def change_pw(e):
+        if len(new_f.value or "") < 6:
+            msg.color = RED
+            msg.value = "New password must be at least 6 characters."
+            page.update()
+            return
+        try:
+            auth.change_password_with_email(session, (email_f.value or "").strip(),
+                                            current_f.value or "", new_f.value)
+            current_f.value = ""
+            new_f.value = ""
+            msg.color = ACCENT
+            msg.value = "Password changed."
+        except Exception as ex:
+            msg.color = RED
+            msg.value = str(ex)
+        page.update()
+
+    def forgot(e):
+        if not email_f.value:
+            msg.color = RED
+            msg.value = "Type your email first."
+        else:
+            auth.send_password_reset(email_f.value.strip())
+            msg.color = ACCENT
+            msg.value = "If this email exists, a reset link was sent."
+        page.update()
+
+    def account_view():
+        return [
+            card(
+                section_title("Edit profile"),
+                name_f,
+                avatar_status,
+                primary_button("Choose picture", lambda e: picker.pick_files(
+                    allow_multiple=False, allowed_extensions=["png", "jpg", "jpeg"]),
+                    icon=ft.Icons.IMAGE),
+                primary_button("Save profile", save_profile, icon=ft.Icons.SAVE),
+            ),
+            card(
+                section_title("Change password"),
+                ft.Text("Enter your email and current password to confirm it is you.",
+                        color=MUTED, size=12),
+                email_f,
+                current_f,
+                new_f,
+                primary_button("Change password", change_pw, icon=ft.Icons.LOCK),
+                link_button("Forgot password? Email me a reset link", forgot),
+            ),
+        ]
+
+    # ---------- Section switching ----------
+    builders = {
+        "Notices": lambda: notices_view(page, token, session["uid"], False, show,
+                                        session.get("class_name")),
+        "PDFs": pdfs_view,
+        "Tests": tests_view,
+        "Account": account_view,
+    }
+
+    def show(name):
+        msg.value = ""
+        body.controls = [ft.ProgressRing(color=ACCENT)]
+        nav_holder.content = section_nav(STUDENT_SECTIONS, show, selected=name)
+        page.update()
+        body.controls = builders[name]() + [msg]
+        page.update()
+        flush_reveals(page)
+
+    refresh_header()
+    page.add(header_holder, nav_holder, body)
+    show("Notices")

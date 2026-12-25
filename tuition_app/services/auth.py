@@ -1,0 +1,110 @@
+# services/auth.py - email login, profile loading, password change (email + current password), reset.
+import requests
+from config import SUPABASE_URL, SUPABASE_ANON_KEY
+
+
+def auth_headers(token=None):
+    return {
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": f"Bearer {token or SUPABASE_ANON_KEY}",
+        "Content-Type": "application/json",
+    }
+
+
+def _load_profile(token, uid):
+    r = requests.get(
+        f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,full_name,avatar_key,class_name",
+        headers=auth_headers(token),
+        timeout=15,
+    )
+    if r.status_code != 200:
+        raise ValueError(f"Profile lookup failed ({r.status_code}): {r.text[:200]}")
+    rows = r.json()
+    if not rows:
+        raise ValueError("No profile found. Ask your teacher to set up your account.")
+    return {
+        "token": token,
+        "uid": uid,
+        "role": rows[0]["role"],
+        "name": rows[0].get("full_name") or uid,
+        "avatar_key": rows[0].get("avatar_key"),
+        "class_name": rows[0].get("class_name"),
+    }
+
+
+def _touch_last_login(token, uid):
+    """Records the time of this login on the student's profile."""
+    from datetime import datetime, timezone
+    try:
+        requests.patch(
+            f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}",
+            headers=auth_headers(token),
+            json={"last_login": datetime.now(timezone.utc).isoformat()},
+            timeout=15,
+        )
+    except Exception:
+        pass
+
+
+def login(email, password):
+    """Email and password login. Returns a session dict or raises ValueError."""
+    r = requests.post(
+        f"{SUPABASE_URL}/auth/v1/token?grant_type=password",
+        headers=auth_headers(),
+        json={"email": email, "password": password},
+        timeout=15,
+    )
+    if r.status_code != 200:
+        try:
+            body = r.json()
+            detail = body.get("error_description") or body.get("msg") or str(body)
+        except Exception:
+            detail = r.text[:200]
+        raise ValueError(f"Login failed ({r.status_code}): {detail}")
+    data = r.json()
+    uid = data["user"]["id"]
+    profile = _load_profile(data["access_token"], uid)
+    _touch_last_login(data["access_token"], uid)
+    return profile
+
+
+def send_password_reset(email):
+    """Emails a reset link to a real address."""
+    r = requests.post(
+        f"{SUPABASE_URL}/auth/v1/recover",
+        headers=auth_headers(),
+        json={"email": email},
+        timeout=15,
+    )
+    return r.status_code in (200, 204)
+
+
+def change_password(token, new_password):
+    r = requests.put(
+        f"{SUPABASE_URL}/auth/v1/user",
+        headers=auth_headers(token),
+        json={"password": new_password},
+        timeout=15,
+    )
+    return r.status_code == 200
+
+
+def change_password_with_email(session, email, current_password, new_password):
+    """Proves it is the same account by logging in with email + current password,
+    then sets the new password. Raises ValueError with a clear message."""
+    if not email:
+        raise ValueError("Enter your email.")
+    r = requests.post(
+        f"{SUPABASE_URL}/auth/v1/token?grant_type=password",
+        headers=auth_headers(),
+        json={"email": email, "password": current_password},
+        timeout=15,
+    )
+    if r.status_code != 200:
+        raise ValueError("Email or current password is wrong.")
+    data = r.json()
+    if data["user"]["id"] != session["uid"]:
+        raise ValueError("That email is not your account.")
+    if not change_password(data["access_token"], new_password):
+        raise ValueError("Could not change the password. Try again.")
+    return True
