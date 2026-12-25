@@ -1,23 +1,29 @@
-# screens/teacher.py - teacher and driver home: PDFs, Tests, Students, Account
-# (driver: Settings and Account). Every section shows a spinner while it loads.
+# screens/teacher.py - teacher and driver home.
+# Teacher: Notices, PDFs, Tests, Students, Fees, Attendance, Timetable, Videos, Account.
+# Driver: Notices, Timetable, System, Account.
 import traceback
 import flet as ft
-from services import auth, db, storage, settings
-from screens.theme import (BG, TEXT, MUTED, RED, ACCENT, header, card, section_title,
-                           field, primary_button, link_button, section_nav, card_grid, flush_reveals)
-
+from services import auth, db, storage
+from screens.theme import (BG, TEXT, MUTED, RED, ACCENT, FIELD, header, card, section_title,
+                           field, primary_button, link_button, section_nav, card_grid,
+                           flush_reveals)
 from screens.notices import notices_view
-FIELD_BG = "#1b2360"
+from screens import batch2
 
 TEACHER_SECTIONS = [
     ("Notices", ft.Icons.CAMPAIGN),
     ("PDFs", ft.Icons.PICTURE_AS_PDF),
     ("Tests", ft.Icons.QUIZ),
     ("Students", ft.Icons.PEOPLE),
+    ("Fees", ft.Icons.PAYMENT),
+    ("Attendance", ft.Icons.EVENT_AVAILABLE),
+    ("Timetable", ft.Icons.SCHEDULE),
+    ("Videos", ft.Icons.VIDEO_LIBRARY),
     ("Account", ft.Icons.PERSON),
 ]
 DRIVER_SECTIONS = [
     ("Notices", ft.Icons.CAMPAIGN),
+    ("Timetable", ft.Icons.SCHEDULE),
     ("System", ft.Icons.SETTINGS),
     ("Account", ft.Icons.PERSON),
 ]
@@ -38,7 +44,7 @@ def _row(icon, icon_color, title, *lines, trailing=None):
     return ft.Container(
         padding=10,
         border_radius=10,
-        bgcolor=FIELD_BG,
+        bgcolor=FIELD,
         content=ft.Row([
             ft.Icon(icon, color=icon_color),
             ft.Column(
@@ -71,31 +77,36 @@ def teacher_view(page, session, on_logout):
     nav_holder = ft.Container()
     header_holder = ft.Container()
 
-    # Controls are created once, so typed text stays when switching sections.
+    # ---------- Shared controls (created once so typed text stays) ----------
     title_f = field("Title, e.g. Maths Chapter 1", width=360)
     subject_f = field("Subject folder, e.g. maths", width=360)
     file_label = ft.Text("No file chosen", color=MUTED)
     upload_msg = ft.Text(color=RED)
     chosen = {"path": None, "name": None}
-    uploads_count = ft.Text(color=MUTED)
     pdf_query = field("Search by title or subject", width=360)
-    pdf_query.on_change = lambda e: refresh_pdfs()
+    uploads_count = ft.Text(color=MUTED)
     uploads_list = ft.Column(spacing=8)
     storage_status = {}
     known_keys = []
 
     tests_count = ft.Text(color=MUTED)
     tests_list = ft.Column(spacing=8)
+    q_type = ft.Dropdown(
+        label="Question type", width=360, border_radius=12, bgcolor=FIELD, color=TEXT,
+        value="mcq",
+        options=[ft.dropdown.Option(key="mcq", text="Multiple choice"),
+                 ft.dropdown.Option(key="short", text="One word / sentence")],
+    )
     q_f = field("Question", width=360)
     a_f = field("Option A", width=360)
     b_f = field("Option B", width=360)
     c_f = field("Option C", width=360)
     d_f = field("Option D", width=360)
     correct_dd = ft.Dropdown(
-        label="Correct answer", width=360, border_radius=12,
-        bgcolor=FIELD_BG, color=TEXT,
+        label="Correct option", width=360, border_radius=12, bgcolor=FIELD, color=TEXT,
         options=[ft.dropdown.Option(x) for x in ("a", "b", "c", "d")],
     )
+    short_ans_f = field("Correct answer (use / for other accepted answers)", width=360)
     q_msg = ft.Text(color=RED)
 
     students_count = ft.Text(color=MUTED)
@@ -111,14 +122,13 @@ def teacher_view(page, session, on_logout):
     current_f = field("Current password", password=True, can_reveal_password=True, width=360)
     new_f = field("New password", password=True, can_reveal_password=True, width=360)
 
-    app_name_f = field("App name", width=360)
-    brand_status = ft.Text(color=MUTED)
-    brand_chosen = {"path": None, "ext": None}
+    system_out = ft.Column(spacing=8)
+
+    pdf_query.on_change = lambda e: refresh_pdfs()
 
     def refresh_header():
-        header_holder.content = header(
-            session["name"], "Driver" if is_driver else "Teacher",
-            lambda e: on_logout(), _avatar_url(session))
+        header_holder.content = header(session["name"], "Driver" if is_driver else "Teacher",
+                                       lambda e: on_logout(), _avatar_url(session))
 
     def on_pdf_pick(ev):
         if ev.files:
@@ -126,14 +136,6 @@ def teacher_view(page, session, on_logout):
             chosen["name"] = ev.files[0].name
             file_label.value = chosen["name"]
             file_label.color = TEXT
-            page.update()
-
-    def on_brand_pick(ev):
-        if ev.files:
-            f = ev.files[0]
-            brand_chosen["path"] = f.path
-            brand_chosen["ext"] = f.name.rsplit(".", 1)[-1].lower()
-            brand_status.value = f"New logo selected: {f.name}"
             page.update()
 
     def on_avatar_pick(ev):
@@ -145,10 +147,9 @@ def teacher_view(page, session, on_logout):
             page.update()
 
     pdf_picker = ft.FilePicker(on_result=on_pdf_pick)
-    brand_picker = ft.FilePicker(on_result=on_brand_pick)
     avatar_picker = ft.FilePicker(on_result=on_avatar_pick)
     page.overlay.clear()
-    page.overlay.extend([pdf_picker, brand_picker, avatar_picker])
+    page.overlay.extend([pdf_picker, avatar_picker])
 
     # ---------- PDFs ----------
     def refresh_pdfs(e=None):
@@ -166,24 +167,19 @@ def teacher_view(page, session, on_logout):
         if query:
             pdfs = [p for p in pdfs if query in p["title"].lower() or query in p["b2_key"].lower()]
         known_keys[:] = [p["b2_key"] for p in pdfs]
-        uploads_count.value = f"{len(pdfs)} PDF(s) in the library"
+        uploads_count.value = f"{len(pdfs)} PDF(s) shown"
         items = []
         if not pdfs:
-            items.append(ft.Text("No PDFs yet.", color=MUTED))
+            items.append(ft.Text("No PDFs found.", color=MUTED))
         for p in pdfs:
             dl = [d for d in downloads if d["pdf_id"] == p["id"]]
             people = sorted({names.get(d["user_id"], "Unknown") for d in dl})
-            if dl:
-                download_line = f"{len(dl)} download(s) by {len(people)} student(s): " + ", ".join(people)
-            else:
-                download_line = "No downloads yet"
+            download_line = (f"{len(dl)} download(s) by {len(people)} student(s): " + ", ".join(people)
+                             if dl else "No downloads yet")
             status = storage_status.get(p["b2_key"], "not checked")
             items.append(_row(
-                ft.Icons.PICTURE_AS_PDF, ACCENT,
-                p["title"],
-                p["b2_key"],
-                f"Storage: {status}",
-                download_line,
+                ft.Icons.PICTURE_AS_PDF, ACCENT, p["title"], p["b2_key"],
+                f"Storage: {status}", download_line,
                 trailing=ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED, tooltip="Delete PDF",
                                        on_click=lambda e, pid=p["id"], k=p["b2_key"]: delete_pdf(pid, k)),
             ))
@@ -212,6 +208,7 @@ def teacher_view(page, session, on_logout):
 
     def upload(e):
         if not (chosen["path"] and title_f.value):
+            upload_msg.color = RED
             upload_msg.value = "Pick a PDF and enter a title."
             page.update()
             return
@@ -247,27 +244,17 @@ def teacher_view(page, session, on_logout):
     def pdfs_view():
         refresh_pdfs()
         return [
-            card(
-                section_title("Upload PDF"),
-                title_f,
-                subject_f,
-                file_label,
-                primary_button("Choose PDF", lambda e: pdf_picker.pick_files(
-                    allow_multiple=False, allowed_extensions=["pdf"]), icon=ft.Icons.FOLDER_OPEN),
-                upload_msg,
-                primary_button("Upload", upload, icon=ft.Icons.UPLOAD_FILE),
-            ),
-            card(
-                section_title("PDF library"),
-                pdf_query,
-                uploads_count,
-                uploads_list,
-                primary_button("Check storage", check_storage, icon=ft.Icons.CLOUD_DONE),
-                primary_button("Refresh", refresh_pdfs, icon=ft.Icons.REFRESH),
-            ),
+            card(section_title("Upload PDF"), title_f, subject_f, file_label,
+                 primary_button("Choose PDF", lambda e: pdf_picker.pick_files(
+                     allow_multiple=False, allowed_extensions=["pdf"]), icon=ft.Icons.FOLDER_OPEN),
+                 upload_msg,
+                 primary_button("Upload", upload, icon=ft.Icons.UPLOAD_FILE)),
+            card(section_title("PDF library"), pdf_query, uploads_count, uploads_list,
+                 primary_button("Check storage", check_storage, icon=ft.Icons.CLOUD_DONE),
+                 primary_button("Refresh", refresh_pdfs, icon=ft.Icons.REFRESH)),
         ]
 
-    # ---------- Tests ----------
+    # ---------- Tests (add questions, results) ----------
     def refresh_tests(e=None):
         try:
             names, roles = _names(token)
@@ -277,53 +264,62 @@ def teacher_view(page, session, on_logout):
             tests_count.value = ""
             tests_list.controls = [ft.Text(f"Could not load: {ex}", color=RED)]
             return
-
         tests_count.value = f"{len(scores)} test result(s)"
         items = []
         if not scores:
             items.append(ft.Text("No one has taken a test yet.", color=MUTED))
         for s in scores:
-            items.append(_row(
-                ft.Icons.ASSIGNMENT_TURNED_IN, ACCENT,
-                names.get(s["user_id"], "Unknown"),
-                f"Score: {s['score']} / {s['total']}",
-                _when(s.get("taken_at")),
-            ))
+            items.append(_row(ft.Icons.ASSIGNMENT_TURNED_IN, ACCENT,
+                              names.get(s["user_id"], "Unknown"),
+                              f"Score: {s['score']} / {s['total']}", _when(s.get("taken_at"))))
         tests_list.controls = items
 
     def add_question(e):
-        if not (q_f.value and correct_dd.value):
-            q_msg.value = "Enter the question and pick the correct answer."
-        else:
-            try:
-                db.insert("questions", {"question": q_f.value, "option_a": a_f.value,
-                                        "option_b": b_f.value, "option_c": c_f.value,
-                                        "option_d": d_f.value, "answer": correct_dd.value}, token)
-                q_msg.color = ACCENT
-                q_msg.value = "Question added."
-                q_f.value = a_f.value = b_f.value = c_f.value = d_f.value = ""
-                correct_dd.value = None
-            except Exception as ex:
-                traceback.print_exc()
-                q_msg.color = RED
-                q_msg.value = f"Failed: {ex}"
+        if not q_f.value:
+            q_msg.color = RED
+            q_msg.value = "Enter the question."
+            page.update()
+            return
+        try:
+            if q_type.value == "short":
+                if not short_ans_f.value:
+                    q_msg.color = RED
+                    q_msg.value = "Enter the correct answer."
+                    page.update()
+                    return
+                db.insert("questions", {"question": q_f.value, "question_type": "short",
+                                        "answer_text": short_ans_f.value.strip(),
+                                        "answer": None}, token)
+            else:
+                if not correct_dd.value:
+                    q_msg.color = RED
+                    q_msg.value = "Pick the correct option."
+                    page.update()
+                    return
+                db.insert("questions", {"question": q_f.value, "question_type": "mcq",
+                                        "option_a": a_f.value, "option_b": b_f.value,
+                                        "option_c": c_f.value, "option_d": d_f.value,
+                                        "answer": correct_dd.value}, token)
+            q_msg.color = ACCENT
+            q_msg.value = "Question added."
+            q_f.value = a_f.value = b_f.value = c_f.value = d_f.value = ""
+            short_ans_f.value = ""
+            correct_dd.value = None
+        except Exception as ex:
+            traceback.print_exc()
+            q_msg.color = RED
+            q_msg.value = f"Failed: {ex}"
         page.update()
 
     def tests_view():
         refresh_tests()
         return [
-            card(
-                section_title("Add MCQ question"),
-                q_f, a_f, b_f, c_f, d_f, correct_dd,
-                q_msg,
-                primary_button("Add question", add_question, icon=ft.Icons.ADD),
-            ),
-            card(
-                section_title("Test results"),
-                tests_count,
-                tests_list,
-                primary_button("Refresh", refresh_tests, icon=ft.Icons.REFRESH),
-            ),
+            card(section_title("Add a question"), q_type, q_f,
+                 a_f, b_f, c_f, d_f, correct_dd,
+                 short_ans_f, q_msg,
+                 primary_button("Add question", add_question, icon=ft.Icons.ADD)),
+            card(section_title("Test results"), tests_count, tests_list,
+                 primary_button("Refresh", refresh_tests, icon=ft.Icons.REFRESH)),
         ]
 
     # ---------- Students ----------
@@ -332,51 +328,36 @@ def teacher_view(page, session, on_logout):
             names, roles = _names(token)
             downloads = db.select("downloads", "select=pdf_id,user_id", token)
             scores = db.select("scores", "select=user_id,score,total,taken_at&order=taken_at.desc", token)
+            logins = {p["id"]: p.get("last_login")
+                      for p in db.select("profiles", "select=id,last_login", token)}
         except Exception as ex:
             traceback.print_exc()
             students_count.value = ""
             students_list.controls = [ft.Text(f"Could not load: {ex}", color=RED)]
             return
 
-        logins = {p["id"]: p.get("last_login") for p in db.select("profiles", "select=id,last_login", token)}
-        students = sorted(
-            [uid for uid, role in roles.items() if role == "student"],
-            key=lambda uid: names.get(uid, "").lower(),
-        )
+        students = sorted([uid for uid, role in roles.items() if role == "student"],
+                          key=lambda uid: names.get(uid, "").lower())
         students_count.value = f"{len(students)} student(s)"
         items = []
         if not students:
             items.append(ft.Text("No students yet.", color=MUTED))
         for uid in students:
             pdf_count = len({d["pdf_id"] for d in downloads if d["user_id"] == uid})
-            mine = [s for s in scores if s["user_id"] == uid]   # newest first
-            if mine:
-                last = f"Last test: {mine[0]['score']} / {mine[0]['total']}"
-            else:
-                last = "No test yet"
-            items.append(_row(
-                ft.Icons.PERSON, ACCENT,
-                names.get(uid, "Unnamed"),
-                f"{pdf_count} PDF(s) downloaded",
-                f"{len(mine)} test(s) done. {last}",
-                f"Last login: {_when(logins.get(uid)) or 'never'}",
-            ))
+            mine = [s for s in scores if s["user_id"] == uid]
+            last = (f"Last test: {mine[0]['score']} / {mine[0]['total']}" if mine else "No test yet")
+            items.append(_row(ft.Icons.PERSON, ACCENT, names.get(uid, "Unnamed"),
+                              f"{pdf_count} PDF(s) downloaded",
+                              f"{len(mine)} test(s) done. {last}",
+                              f"Last login: {_when(logins.get(uid)) or 'never'}"))
         students_list.controls = items
 
     def students_view():
         refresh_students()
-        return [
-            card(
-                section_title("Students"),
-                students_count,
-                students_list,
-                primary_button("Refresh", refresh_students, icon=ft.Icons.REFRESH),
-            ),
-        ]
+        return [card(section_title("Students"), students_count, students_list,
+                     primary_button("Refresh", refresh_students, icon=ft.Icons.REFRESH))]
 
     # ---------- System check (driver) ----------
-    system_out = ft.Column(spacing=8)
-
     def run_check(name, fn):
         try:
             ok, detail = fn()
@@ -384,11 +365,7 @@ def teacher_view(page, session, on_logout):
             traceback.print_exc()
             ok, detail = False, str(ex)[:150]
         system_out.controls.append(_row(
-            ft.Icons.CHECK_CIRCLE if ok else ft.Icons.ERROR,
-            ACCENT if ok else RED,
-            name,
-            detail,
-        ))
+            ft.Icons.CHECK_CIRCLE if ok else ft.Icons.ERROR, ACCENT if ok else RED, name, detail))
         page.update()
 
     def check_database():
@@ -397,20 +374,18 @@ def teacher_view(page, session, on_logout):
 
     def system_view():
         system_out.controls = []
-        return [
-            card(
-                section_title("System check"),
-                ft.Text("Tap a check to see if the database and file storage are connected.",
-                        color=MUTED, size=12),
-                primary_button("Check database", lambda e: run_check("Database", check_database),
-                               icon=ft.Icons.STORAGE),
-                primary_button("Check storage", lambda e: run_check("Storage", storage.check_connection),
-                               icon=ft.Icons.CLOUD_DONE),
-                system_out,
-            ),
-        ]
+        return [card(
+            section_title("System check"),
+            ft.Text("Tap a check to see if the database and file storage are connected.",
+                    color=MUTED, size=12),
+            primary_button("Check database", lambda e: run_check("Database", check_database),
+                           icon=ft.Icons.STORAGE),
+            primary_button("Check storage", lambda e: run_check("Storage", storage.check_connection),
+                           icon=ft.Icons.CLOUD_DONE),
+            system_out,
+        )]
 
-    # ---------- Account (everyone) ----------
+    # ---------- Account ----------
     def save_profile(e):
         new_name = (name_f.value or "").strip()
         if not new_name:
@@ -418,7 +393,6 @@ def teacher_view(page, session, on_logout):
             msg.value = "Enter your name."
             page.update()
             return
-
         key = session.get("avatar_key")
         if avatar_chosen["path"]:
             key = f"avatars/{session['uid']}.{avatar_chosen['ext']}"
@@ -439,7 +413,6 @@ def teacher_view(page, session, on_logout):
             msg.value = f"Could not save profile: {ex}"
             page.update()
             return
-
         session["name"] = new_name
         session["avatar_key"] = key
         avatar_chosen["path"] = None
@@ -489,33 +462,23 @@ def teacher_view(page, session, on_logout):
 
     def account_view():
         cards = [
-            card(
-                section_title("Edit profile"),
-                name_f,
-                avatar_status,
-                primary_button("Choose picture", lambda e: avatar_picker.pick_files(
-                    allow_multiple=False, allowed_extensions=["png", "jpg", "jpeg"]),
-                    icon=ft.Icons.IMAGE),
-                primary_button("Save profile", save_profile, icon=ft.Icons.SAVE),
-            ),
-            card(
-                section_title("Change password"),
-                ft.Text("Enter your email and current password to confirm it is you.",
-                        color=MUTED, size=12),
-                email_f,
-                current_f,
-                new_f,
-                primary_button("Change password", change_pw, icon=ft.Icons.LOCK),
-                link_button("Forgot password? Email me a reset link", forgot),
-            ),
+            card(section_title("Edit profile"), name_f, avatar_status,
+                 primary_button("Choose picture", lambda e: avatar_picker.pick_files(
+                     allow_multiple=False, allowed_extensions=["png", "jpg", "jpeg"]),
+                     icon=ft.Icons.IMAGE),
+                 primary_button("Save profile", save_profile, icon=ft.Icons.SAVE)),
+            card(section_title("Change password"),
+                 ft.Text("Enter your email and current password to confirm it is you.",
+                         color=MUTED, size=12),
+                 email_f, current_f, new_f,
+                 primary_button("Change password", change_pw, icon=ft.Icons.LOCK),
+                 link_button("Forgot password? Email me a reset link", forgot)),
         ]
         if not is_driver:
-            cards.append(card(
-                section_title("Reset a student's or staff password"),
-                reset_email,
-                ft.Text("Works only for real email addresses.", color=MUTED, size=12),
-                primary_button("Send reset link", send_reset, icon=ft.Icons.MAIL),
-            ))
+            cards.append(card(section_title("Reset a student's or staff password"),
+                              reset_email,
+                              ft.Text("Works only for real email addresses.", color=MUTED, size=12),
+                              primary_button("Send reset link", send_reset, icon=ft.Icons.MAIL)))
         return cards
 
     # ---------- Section switching ----------
@@ -524,8 +487,12 @@ def teacher_view(page, session, on_logout):
         "PDFs": pdfs_view,
         "Tests": tests_view,
         "Students": students_view,
-        "Account": account_view,
+        "Fees": lambda: batch2.fees_staff(page, token, show),
+        "Attendance": lambda: batch2.attendance_staff(page, token, show),
+        "Timetable": lambda: batch2.timetable(page, token, True, show),
+        "Videos": lambda: batch2.videos(page, token, True, show),
         "System": system_view,
+        "Account": account_view,
     }
     options = DRIVER_SECTIONS if is_driver else TEACHER_SECTIONS
 

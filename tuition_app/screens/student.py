@@ -1,4 +1,7 @@
-# screens/student.py - student home: Notices, PDFs (search), Tests (history and answer review), Account.
+# screens/student.py - student home: Notices, PDFs, Tests (timer, short answers, review, history),
+# Fees, Timetable, Attendance, Videos, Account.
+import threading
+import time
 import traceback
 import flet as ft
 from services import auth, db, storage
@@ -6,11 +9,18 @@ from screens.theme import (BG, TEXT, MUTED, RED, ACCENT, header, card, section_t
                            field, primary_button, link_button, section_nav, card_grid,
                            flush_reveals)
 from screens.notices import notices_view
+from screens import batch2
+
+TEST_SECONDS = 300   # test time limit in seconds (5 minutes)
 
 STUDENT_SECTIONS = [
     ("Notices", ft.Icons.CAMPAIGN),
     ("PDFs", ft.Icons.PICTURE_AS_PDF),
     ("Tests", ft.Icons.QUIZ),
+    ("Fees", ft.Icons.PAYMENT),
+    ("Timetable", ft.Icons.SCHEDULE),
+    ("Attendance", ft.Icons.EVENT_AVAILABLE),
+    ("Videos", ft.Icons.VIDEO_LIBRARY),
     ("Account", ft.Icons.PERSON),
 ]
 
@@ -26,6 +36,13 @@ def _avatar_url(session):
 
 def _when(ts):
     return (ts or "")[:16].replace("T", " ")
+
+
+def _is_correct(q, mine):
+    if q.get("question_type") == "short":
+        accepted = [a.strip().lower() for a in (q.get("answer_text") or "").split("/") if a.strip()]
+        return bool(mine) and mine.strip().lower() in accepted
+    return mine == q.get("answer")
 
 
 def student_view(page, session, on_logout):
@@ -62,7 +79,7 @@ def student_view(page, session, on_logout):
     page.overlay.clear()
     page.overlay.append(picker)
 
-    # ---------- PDFs (with search) ----------
+    # ---------- PDFs (search) ----------
     pdf_search = field("Search by title or subject", width=360)
     pdf_list = ft.Column(spacing=8)
     pdf_cache = []
@@ -85,11 +102,8 @@ def student_view(page, session, on_logout):
             pdf_list.controls.append(ft.Text("No match for your search.", color=MUTED))
         for p in shown:
             pdf_list.controls.append(primary_button(
-                p["title"],
-                lambda e, i=p["id"], k=p["b2_key"]: open_pdf(i, k),
-                icon=ft.Icons.PICTURE_AS_PDF,
-                color="#e05a00",
-            ))
+                p["title"], lambda e, i=p["id"], k=p["b2_key"]: open_pdf(i, k),
+                icon=ft.Icons.PICTURE_AS_PDF, color="#e05a00"))
 
     def load_pdfs():
         try:
@@ -103,57 +117,65 @@ def student_view(page, session, on_logout):
 
     def pdfs_view():
         load_pdfs()
-        return [card(
-            section_title("Study PDFs"),
-            pdf_search,
-            pdf_list,
-            primary_button("Refresh", lambda e: show("PDFs"), icon=ft.Icons.REFRESH),
-        )]
+        return [card(section_title("Study PDFs"), pdf_search, pdf_list,
+                     primary_button("Refresh", lambda e: show("PDFs"), icon=ft.Icons.REFRESH))]
 
-    # ---------- Tests (start, answer review, history) ----------
+    # ---------- Tests ----------
     test_area = ft.Column(spacing=10)
 
     def start_test(e):
         test_area.controls.clear()
         try:
             qs = db.select("questions",
-                           "select=id,question,option_a,option_b,option_c,option_d,answer&order=id",
+                           "select=id,question,question_type,option_a,option_b,option_c,option_d,answer,answer_text&order=id",
                            token)
         except Exception as ex:
             msg.value = f"Could not load tests: {ex}"
             page.update()
             return
-
         if not qs:
             test_area.controls.append(ft.Text("No questions yet.", color=MUTED))
             page.update()
             return
 
         answers = {}
+        state = {"done": False}
+        timer_label = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=ACCENT)
 
         def choose(q_id):
             def handler(ev):
                 answers[q_id] = ev.control.value
             return handler
 
+        def typed(q_id):
+            def handler(ev):
+                answers[q_id] = ev.control.value
+            return handler
+
+        test_area.controls.append(timer_label)
         for number, q in enumerate(qs, start=1):
             test_area.controls.append(
                 ft.Text(f"{number}. {q['question']}", weight=ft.FontWeight.BOLD, color=TEXT))
-            test_area.controls.append(ft.RadioGroup(
-                on_change=choose(q["id"]),
-                content=ft.Column([
-                    ft.Radio(value=letter,
-                             label=f"{letter.upper()}) {q['option_' + letter]}",
-                             label_style=ft.TextStyle(color=TEXT))
-                    for letter in ("a", "b", "c", "d")
-                ]),
-            ))
+            if q.get("question_type") == "short":
+                test_area.controls.append(field("Your answer", width=360, on_change=typed(q["id"])))
+            else:
+                test_area.controls.append(ft.RadioGroup(
+                    on_change=choose(q["id"]),
+                    content=ft.Column([
+                        ft.Radio(value=letter,
+                                 label=f"{letter.upper()}) {q['option_' + letter]}",
+                                 label_style=ft.TextStyle(color=TEXT))
+                        for letter in ("a", "b", "c", "d")
+                    ]),
+                ))
 
-        def submit(ev):
-            score = sum(1 for q in qs if answers.get(q["id"]) == q["answer"])
+        def submit(ev=None):
+            if state["done"]:
+                return
+            state["done"] = True
+            score = sum(1 for q in qs if _is_correct(q, answers.get(q["id"])))
             try:
-                db.insert("scores", {"user_id": session["uid"], "score": score,
-                                     "total": len(qs)}, token)
+                db.insert("scores", {"user_id": session["uid"], "score": score, "total": len(qs)}, token)
             except Exception as ex:
                 traceback.print_exc()
                 msg.value = f"Could not save your score: {ex}"
@@ -164,9 +186,13 @@ def student_view(page, session, on_logout):
             test_area.controls.append(section_title("Answer review"))
             for number, q in enumerate(qs, start=1):
                 mine = answers.get(q["id"])
-                right = mine == q["answer"]
-                your_text = (f"{mine.upper()}) {q['option_' + mine]}" if mine else "not answered")
-                correct_text = f"{q['answer'].upper()}) {q['option_' + q['answer']]}"
+                right = _is_correct(q, mine)
+                if q.get("question_type") == "short":
+                    correct_text = (q.get("answer_text") or "").split("/")[0].strip()
+                    your_text = mine or "not answered"
+                else:
+                    correct_text = f"{q['answer'].upper()}) {q['option_' + q['answer']]}"
+                    your_text = f"{mine.upper()}) {q['option_' + mine]}" if mine else "not answered"
                 test_area.controls.append(card(
                     ft.Text(f"{number}. {q['question']}", weight=ft.FontWeight.BOLD, color=TEXT),
                     ft.Text(("Correct" if right else "Wrong") + f". Your answer: {your_text}",
@@ -175,8 +201,23 @@ def student_view(page, session, on_logout):
                 ))
             page.update()
 
+        def tick():
+            for remaining in range(TEST_SECONDS, -1, -1):
+                if state["done"]:
+                    return
+                timer_label.value = f"Time left: {remaining // 60:02d}:{remaining % 60:02d}"
+                try:
+                    page.update()
+                except Exception:
+                    return
+                if remaining == 0:
+                    break
+                time.sleep(1)
+            submit()
+
         test_area.controls.append(primary_button("Submit answers", submit, icon=ft.Icons.CHECK))
         page.update()
+        threading.Thread(target=tick, daemon=True).start()
 
     def tests_view():
         history = ft.Column(spacing=6)
@@ -189,22 +230,17 @@ def student_view(page, session, on_logout):
             for r in rows:
                 pct = round(100 * r["score"] / r["total"]) if r["total"] else 0
                 history.controls.append(ft.Text(
-                    f"{_when(r.get('taken_at'))}   {r['score']} / {r['total']}   ({pct}%)",
-                    color=TEXT))
+                    f"{_when(r.get('taken_at'))}   {r['score']} / {r['total']}   ({pct}%)", color=TEXT))
         except Exception as ex:
             history.controls.append(ft.Text(f"Could not load history: {ex}", color=RED))
 
         return [
-            card(
-                section_title("Tests"),
-                primary_button("Start test", start_test, icon=ft.Icons.QUIZ),
-                test_area,
-            ),
-            card(
-                section_title("My test history"),
-                history,
-                primary_button("Refresh", lambda e: show("Tests"), icon=ft.Icons.REFRESH),
-            ),
+            card(section_title("Tests"),
+                 ft.Text(f"You have {TEST_SECONDS // 60} minutes per test.", color=MUTED, size=12),
+                 primary_button("Start test", start_test, icon=ft.Icons.QUIZ),
+                 test_area),
+            card(section_title("My test history"), history,
+                 primary_button("Refresh", lambda e: show("Tests"), icon=ft.Icons.REFRESH)),
         ]
 
     # ---------- Account ----------
@@ -215,7 +251,6 @@ def student_view(page, session, on_logout):
             msg.value = "Enter your name."
             page.update()
             return
-
         key = session.get("avatar_key")
         if avatar_chosen["path"]:
             key = f"avatars/{session['uid']}.{avatar_chosen['ext']}"
@@ -236,7 +271,6 @@ def student_view(page, session, on_logout):
             msg.value = f"Could not save profile: {ex}"
             page.update()
             return
-
         session["name"] = new_name
         session["avatar_key"] = key
         avatar_chosen["path"] = None
@@ -276,25 +310,17 @@ def student_view(page, session, on_logout):
 
     def account_view():
         return [
-            card(
-                section_title("Edit profile"),
-                name_f,
-                avatar_status,
-                primary_button("Choose picture", lambda e: picker.pick_files(
-                    allow_multiple=False, allowed_extensions=["png", "jpg", "jpeg"]),
-                    icon=ft.Icons.IMAGE),
-                primary_button("Save profile", save_profile, icon=ft.Icons.SAVE),
-            ),
-            card(
-                section_title("Change password"),
-                ft.Text("Enter your email and current password to confirm it is you.",
-                        color=MUTED, size=12),
-                email_f,
-                current_f,
-                new_f,
-                primary_button("Change password", change_pw, icon=ft.Icons.LOCK),
-                link_button("Forgot password? Email me a reset link", forgot),
-            ),
+            card(section_title("Edit profile"), name_f, avatar_status,
+                 primary_button("Choose picture", lambda e: picker.pick_files(
+                     allow_multiple=False, allowed_extensions=["png", "jpg", "jpeg"]),
+                     icon=ft.Icons.IMAGE),
+                 primary_button("Save profile", save_profile, icon=ft.Icons.SAVE)),
+            card(section_title("Change password"),
+                 ft.Text("Enter your email and current password to confirm it is you.",
+                         color=MUTED, size=12),
+                 email_f, current_f, new_f,
+                 primary_button("Change password", change_pw, icon=ft.Icons.LOCK),
+                 link_button("Forgot password? Email me a reset link", forgot)),
         ]
 
     # ---------- Section switching ----------
@@ -303,6 +329,10 @@ def student_view(page, session, on_logout):
                                         session.get("class_name")),
         "PDFs": pdfs_view,
         "Tests": tests_view,
+        "Fees": lambda: batch2.fees_student(page, token, session["uid"]),
+        "Timetable": lambda: batch2.timetable(page, token, False, show),
+        "Attendance": lambda: batch2.attendance_student(page, token, session["uid"]),
+        "Videos": lambda: batch2.videos(page, token, False, show),
         "Account": account_view,
     }
 
