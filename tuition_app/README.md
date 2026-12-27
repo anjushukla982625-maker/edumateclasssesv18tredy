@@ -23,8 +23,7 @@ PDF library (Backblaze B2), and MCQ tests (Supabase).
    - Email: on
    - Allow new users to sign up: off
 4. Create accounts in Supabase > Authentication > Users > Add user (tick Auto Confirm User):
-   - Students: email = name in lowercase with dots for spaces, then @students.tuition.app
-     Example: Aarav Sharma -> aarav.sharma@students.tuition.app
+   - Students: their real Gmail address, so they can reset their own password
    - Teachers and drivers: their real email
 5. Table Editor > profiles: add a row for each user with id (copied from Users),
    role (student, teacher or driver) and full_name.

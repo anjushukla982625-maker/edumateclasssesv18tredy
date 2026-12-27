@@ -3,7 +3,7 @@
 import traceback
 import flet as ft
 from services import db
-from screens.theme import (card, field, primary_button, section_title, TEXT, MUTED, RED,
+from screens.theme import (empty_state, card, field, primary_button, section_title, TEXT, MUTED, RED,
                            ACCENT, PENDING, anim_box)
 
 
@@ -16,9 +16,9 @@ def notices_view(page, token, uid, can_post, rerender, class_name=None):
     controls = [ft.Text("Notices", size=18, weight=ft.FontWeight.BOLD, color=TEXT)]
 
     if can_post:
-        title_f = field("Notice title", width=360)
-        text_f = field("Notice text", width=360, multiline=True, min_lines=2)
-        class_f = field("For class, e.g. Class 10 (empty = everyone)", width=360)
+        title_f = field("Notice title")
+        text_f = field("Notice text", multiline=True, min_lines=2)
+        class_f = field("For class, e.g. Class 10 (empty = everyone)")
         status = ft.Text(color=MUTED)
 
         def post(e):
@@ -61,14 +61,17 @@ def notices_view(page, token, uid, can_post, rerender, class_name=None):
         n for n in rows if not n.get("class_name") or n.get("class_name") == class_name
     ]
     if not visible:
-        controls.append(ft.Text("No notices yet.", color=MUTED))
+        controls.append(empty_state("No notices yet.", ft.Icons.CAMPAIGN))
 
     for n in visible:
         def delete(e, nid=n["id"]):
             try:
-                db.delete("notices", f"id=eq.{nid}", token)
+                if not db.delete("notices", f"id=eq.{nid}", token):
+                    raise ValueError("You can't delete this notice, or it is already gone.")
             except Exception as ex:
                 traceback.print_exc()
+                page.open(ft.SnackBar(ft.Text(f"Not deleted: {str(ex)[:150]}")))
+                return
             rerender("Notices")
 
         footer = [ft.Text((n.get("created_at") or "")[:10], size=11, color=MUTED)]

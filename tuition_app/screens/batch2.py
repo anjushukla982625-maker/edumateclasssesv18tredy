@@ -1,15 +1,35 @@
 # screens/batch2.py - timetable, fees, attendance (by class), videos, and teachers (with photos).
 import datetime
+import re
 import traceback
 import uuid
 import flet as ft
 from services import db, storage
-from screens.theme import (card, field, primary_button, section_title, avatar_widget,
+from screens.theme import (empty_state, card, field, primary_button, section_title, avatar_widget,
                            TEXT, MUTED, RED, ACCENT, FIELD)
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 SUBJECT_CHOICES = ["Maths", "Physics", "Chemistry", "Biology", "Science", "English", "Other"]
-ATTENDANCE_STATE = {"date": datetime.date.today().isoformat(), "class": None}
+def _today():
+    return datetime.date.today().isoformat()
+
+
+ATTENDANCE_STATE = {"date": _today(), "class": None}
+
+
+def _clean_time(value):
+    """Accepts 24-hour HH:MM only, so the timetable sorts correctly."""
+    t = (value or "").strip()
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
+        raise ValueError("Time must be 24-hour HH:MM, like 09:30 or 16:00.")
+    return t
+
+
+def _pretty_time(t):
+    try:
+        return datetime.datetime.strptime(t, "%H:%M").strftime("%I:%M %p").lstrip("0")
+    except Exception:
+        return t or "Time not set"
 VIDEO_TYPES = ["mp4", "m4v", "mov", "webm"]
 
 
@@ -36,9 +56,9 @@ def _err(ex):
     return ft.Text(f"Error: {str(ex)[:200]}", color=RED)
 
 
-def _dropdown(label, options, width=360):
+def _dropdown(label, options):
     return ft.Dropdown(
-        label=label, width=width, border_radius=12, bgcolor=FIELD, color=TEXT,
+        label=label, border_radius=12, bgcolor=FIELD, color=TEXT,
         options=[ft.dropdown.Option(o) for o in options],
     )
 
@@ -61,10 +81,10 @@ def timetable(page, token, can_edit, rerender, uid=None, teacher_name=None):
 
     if can_edit and uid:
         subject_dd = _dropdown("Subject", SUBJECT_CHOICES)
-        other_f = field("Other subject name (only if Other)", width=360)
-        class_f = field("Class, e.g. Class 10", width=360)
+        other_f = field("Other subject name (only if Other)")
+        class_f = field("Class, e.g. Class 10")
         day_dd = _dropdown("Day", DAYS)
-        time_f = field("Start time, e.g. 10:00", width=360)
+        time_f = field("Start time, e.g. 10:00")
         status = ft.Text(color=MUTED)
 
         def add(e):
@@ -79,7 +99,7 @@ def timetable(page, token, can_edit, rerender, uid=None, teacher_name=None):
                     "subject": subject,
                     "class_name": class_f.value.strip(),
                     "day": day_dd.value,
-                    "start_time": time_f.value.strip(),
+                    "start_time": _clean_time(time_f.value),
                     "teacher_name": teacher_name or "Teacher",
                     "teacher_id": uid,
                 }, token)
@@ -106,7 +126,7 @@ def timetable(page, token, can_edit, rerender, uid=None, teacher_name=None):
         return out
 
     if not rows:
-        out.append(ft.Text("No classes added yet.", color=MUTED))
+        out.append(empty_state("No classes added yet.", ft.Icons.EVENT_AVAILABLE))
         return out
 
     order = DAYS + ["Not scheduled"]
@@ -128,7 +148,7 @@ def timetable(page, token, can_edit, rerender, uid=None, teacher_name=None):
             trailing = (ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED,
                                       tooltip="Remove", on_click=delete)
                         if mine else None)
-            when = " at ".join(x for x in [r.get("day"), r.get("start_time")] if x) or "Time not set"
+            when = " at ".join(x for x in [r.get("day"), _pretty_time(r.get("start_time")) if r.get("start_time") else None] if x) or "Time not set"
             title = f"{r['subject']}  ·  {r.get('class_name') or ''}".strip(" ·")
             items.append(_row(
                 ft.Icons.MENU_BOOK,
@@ -152,7 +172,7 @@ def teachers_student(page, token):
         return out + [_err(ex)]
 
     if not teachers:
-        out.append(ft.Text("No teachers yet.", color=MUTED))
+        out.append(empty_state("No teachers yet.", ft.Icons.GROUP))
         return out
 
     for t in teachers:
@@ -197,28 +217,46 @@ def fees_staff(page, token, rerender):
 
     names = {s["id"]: (s.get("full_name") or "Unnamed") for s in students}
     student_dd = ft.Dropdown(
-        label="Student", width=360, border_radius=12, bgcolor=FIELD, color=TEXT,
+        label="Student", border_radius=12, bgcolor=FIELD, color=TEXT,
         options=[ft.dropdown.Option(key=s["id"], text=names[s["id"]]) for s in students],
     )
-    month_f = field("Month, e.g. 2026-12", width=360)
-    amount_f = field("Amount", width=360, keyboard_type=ft.KeyboardType.NUMBER)
+    year_f = field("Year, e.g. 2026", keyboard_type=ft.KeyboardType.NUMBER)
+    month_dd = ft.Dropdown(
+        label="Month",
+        options=[ft.dropdown.Option(key=f"{i:02d}", text=name) for i, name in enumerate(
+            ["January", "February", "March", "April", "May", "June", "July",
+             "August", "September", "October", "November", "December"], start=1)],
+    )
+    amount_f = field("Amount", keyboard_type=ft.KeyboardType.NUMBER)
     status = ft.Text(color=MUTED)
 
     def add(e):
-        if not (student_dd.value and month_f.value and amount_f.value):
+        if not (student_dd.value and month_dd.value and year_f.value and amount_f.value):
             status.color = RED
-            status.value = "Choose a student and fill in month and amount."
+            status.value = "Choose a student, month, year and amount."
+            page.update()
+            return
+        year = year_f.value.strip()
+        if not re.fullmatch(r"\d{4}", year):
+            status.color = RED
+            status.value = "Year must be 4 digits, like 2026."
             page.update()
             return
         try:
-            amount = float(amount_f.value)
+            amount = float(amount_f.value.strip())
         except ValueError:
             status.color = RED
             status.value = "Amount must be a number."
             page.update()
             return
+        if not (0 < amount < 1e12):
+            status.color = RED
+            status.value = "Amount must be more than 0."
+            page.update()
+            return
         try:
-            db.insert("fees", {"student_id": student_dd.value, "month": month_f.value.strip(),
+            db.insert("fees", {"student_id": student_dd.value,
+                               "month": f"{year}-{month_dd.value}",
                                "amount": amount, "paid": False}, token)
         except Exception as ex:
             status.color = RED
@@ -229,7 +267,7 @@ def fees_staff(page, token, rerender):
 
     out.append(card(
         section_title("Add fee"),
-        student_dd, month_f, amount_f, status,
+        student_dd, month_dd, year_f, amount_f, status,
         primary_button("Save fee", add, icon=ft.Icons.PAYMENT),
     ))
 
@@ -253,7 +291,7 @@ def fees_staff(page, token, rerender):
             trailing=ft.TextButton("Mark due" if f["paid"] else "Mark paid", on_click=toggle),
         ))
     out.append(card(section_title("Fee records"),
-                    *(items or [ft.Text("No fees yet.", color=MUTED)])))
+                    *(items or [empty_state("No fees yet.", ft.Icons.PAYMENT)])))
     return out
 
 
@@ -279,12 +317,14 @@ def fees_student(page, token, uid):
         for f in fees
     ]
     out.append(card(section_title("Payment history"),
-                    *(items or [ft.Text("No fees yet.", color=MUTED)])))
+                    *(items or [empty_state("No fees yet.", ft.Icons.PAYMENT)])))
     return out
 
 
 # ---------- Attendance (filtered by class) ----------
 def attendance_staff(page, token, rerender):
+    if ATTENDANCE_STATE.get("date") != _today():
+        ATTENDANCE_STATE["date"] = _today()
     out = [section_title("Attendance")]
     try:
         students = db.select("profiles",
@@ -309,10 +349,10 @@ def attendance_staff(page, token, rerender):
         rerender("Attendance")
 
     class_dd = ft.Dropdown(
-        label="Class", width=360, border_radius=12, bgcolor=FIELD, color=TEXT, value=chosen_class,
+        label="Class", border_radius=12, bgcolor=FIELD, color=TEXT, value=chosen_class,
         options=[ft.dropdown.Option(c) for c in classes], on_change=class_changed,
     )
-    date_f = field("Date (YYYY-MM-DD)", width=360, value=ATTENDANCE_STATE["date"])
+    date_f = field("Date (YYYY-MM-DD)", value=ATTENDANCE_STATE["date"])
 
     def date_changed(e):
         ATTENDANCE_STATE["date"] = (date_f.value or "").strip()
@@ -357,7 +397,7 @@ def attendance_staff(page, token, rerender):
         items.append(_row(ft.Icons.PERSON, ACCENT, s.get("full_name") or "Unnamed",
                           f"Marked: {current.title() if current else 'not yet'}", trailing=buttons))
     out.append(card(section_title(f"{chosen_class} on {day}"),
-                    *(items or [ft.Text("No students in this class.", color=MUTED)])))
+                    *(items or [empty_state("No students in this class.", ft.Icons.PEOPLE)])))
     return out
 
 
@@ -381,7 +421,7 @@ def attendance_student(page, token, uid):
         for r in rows
     ]
     out.append(card(section_title("Records"),
-                    *(items or [ft.Text("No records yet.", color=MUTED)])))
+                    *(items or [empty_state("No records yet.", ft.Icons.EVENT_NOTE)])))
     return out
 
 
@@ -420,8 +460,8 @@ def videos(page, token, can_post, rerender):
         picker.data = "video_picker"
         page.overlay.append(picker)
 
-        title_f = field("Title", width=360)
-        subj_f = field("Subject", width=360)
+        title_f = field("Title")
+        subj_f = field("Subject")
 
         def upload(e):
             if not picked["path"]:
@@ -440,15 +480,13 @@ def videos(page, token, can_post, rerender):
                 status.value = "Use an mp4, mov, m4v or webm file."
                 page.update()
                 return
-            key = f"videos/{uuid.uuid4().hex}.{ext}"
             status.color = MUTED
             status.value = "Uploading video... this can take a few minutes."
             page.update()
             try:
-                storage.upload_file(picked["path"], key)
-                db.insert("videos", {"title": title_f.value.strip(),
-                                     "subject": subj_f.value.strip() or None,
-                                     "b2_key": key}, token)
+                storage.upload_material(picked["path"], "videos", f"{uuid.uuid4().hex}.{ext}",
+                                        kind="video", title=title_f.value.strip(),
+                                        subject=subj_f.value.strip() or None)
             except Exception as ex:
                 traceback.print_exc()
                 status.color = RED
@@ -480,13 +518,16 @@ def videos(page, token, can_post, rerender):
             except Exception:
                 traceback.print_exc()
 
-        def delete(e, vid=v["id"], key=v.get("b2_key")):
+        def delete(e, vid=v["id"]):
             try:
-                if key:
-                    storage.delete_file(key)
-                db.delete("videos", f"id=eq.{vid}", token)
-            except Exception:
+                storage.delete_material("videos", vid)
+            except Exception as ex:
                 traceback.print_exc()
+                if can_post:
+                    status.color = RED
+                    status.value = f"Delete failed: {str(ex)[:150]}"
+                    page.update()
+                    return
             rerender("Videos")
 
         buttons = [ft.IconButton(icon=ft.Icons.PLAY_ARROW, icon_color=ACCENT,
@@ -497,6 +538,6 @@ def videos(page, token, can_post, rerender):
         items.append(_row(ft.Icons.VIDEO_LIBRARY, ACCENT, v["title"], v.get("subject") or "",
                           trailing=ft.Row(buttons, spacing=0)))
     out.append(card(section_title("Videos"),
-                    *(items or [ft.Text("No videos yet.", color=MUTED)]),
+                    *(items or [empty_state("No videos yet.", ft.Icons.VIDEO_LIBRARY)]),
                     primary_button("Refresh", lambda e: rerender("Videos"), icon=ft.Icons.REFRESH)))
     return out

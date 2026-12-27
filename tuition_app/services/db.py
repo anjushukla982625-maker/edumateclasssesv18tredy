@@ -32,5 +32,6 @@ def update(table, match, row, token):
 def delete(table, match, token):
     """match example: 'id=eq.5'"""
     r = requests.delete(f"{SUPABASE_URL}/rest/v1/{table}?{match}",
-                        headers=auth_headers(token), timeout=15)
+                        headers={**auth_headers(token), "Prefer": "return=representation"}, timeout=15)
     r.raise_for_status()
+    return r.json()

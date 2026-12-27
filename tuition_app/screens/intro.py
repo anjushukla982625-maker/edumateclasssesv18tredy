@@ -2,7 +2,7 @@
 import datetime
 import flet as ft
 from services import db
-from screens.theme import BG, TEXT, MUTED, ACCENT, RED, FIELD, anim_box, reveal, play
+from screens.theme import empty_state, current_bg, BG, TEXT, MUTED, ACCENT, RED, FIELD, anim_box, reveal, play
 
 
 def _todays_classes(session):
@@ -29,7 +29,7 @@ def _todays_classes(session):
 
 def welcome_view(page, session, on_done):
     page.clean()
-    page.bgcolor = BG
+    page.bgcolor = current_bg()
 
     role = session.get("role")
     if role == "student":
@@ -66,7 +66,7 @@ def welcome_view(page, session, on_done):
             ]),
         ))
     if not class_items:
-        class_items.append(ft.Text("No classes scheduled today.", color=MUTED, size=13))
+        class_items.append(empty_state("No classes scheduled today.", ft.Icons.EVENT_AVAILABLE))
     today_box = anim_box(
         ft.Column([ft.Text("Today's classes", size=16, weight=ft.FontWeight.BOLD, color=ACCENT),
                    *class_items], spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER),

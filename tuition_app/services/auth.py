@@ -1,9 +1,41 @@
 # services/auth.py - email login, profile loading, password change (email + current password), reset.
+import threading
+import time
 import requests
 from config import SUPABASE_URL, SUPABASE_ANON_KEY
 
 
+_sessions = {}              # first access token -> the latest tokens for that login
+_refresh_lock = threading.Lock()
+
+
+def _remember(data):
+    _sessions[data["access_token"]] = {
+        "access": data["access_token"], "refresh": data["refresh_token"],
+        "expires": time.time() + data.get("expires_in", 3600)}
+
+
+def current(token):
+    """Returns a fresh access token for this login, renewing it shortly before it expires."""
+    s = _sessions.get(token)
+    if not s:
+        return token
+    with _refresh_lock:
+        if time.time() > s["expires"] - 120:
+            try:
+                r = requests.post(f"{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token",
+                                  headers=auth_headers(), json={"refresh_token": s["refresh"]}, timeout=15)
+                if r.status_code == 200:
+                    d = r.json()
+                    s.update(access=d["access_token"], refresh=d["refresh_token"],
+                             expires=time.time() + d.get("expires_in", 3600))
+            except requests.RequestException:
+                pass        # no internet: keep the old token and try again next time
+        return s["access"]
+
+
 def auth_headers(token=None):
+    token = current(token)
     return {
         "apikey": SUPABASE_ANON_KEY,
         "Authorization": f"Bearer {token or SUPABASE_ANON_KEY}",
@@ -62,6 +94,7 @@ def login(email, password):
             detail = r.text[:200]
         raise ValueError(f"Login failed ({r.status_code}): {detail}")
     data = r.json()
+    _remember(data)
     uid = data["user"]["id"]
     profile = _load_profile(data["access_token"], uid)
     _touch_last_login(data["access_token"], uid)

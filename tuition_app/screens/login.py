@@ -1,7 +1,8 @@
 # screens/login.py - animated login: logo slides up, buttons slide in from the side.
 import flet as ft
+from config import YOUTUBE_CHANNEL_URL
 from services import auth, settings
-from screens.theme import (BG, TEXT, MUTED, RED, card, field, primary_button, link_button,
+from screens.theme import (current_bg, BG, TEXT, MUTED, RED, card, field, primary_button, link_button,
                            anim_box, reveal, play)
 
 ROLE_BUTTONS = [
@@ -30,7 +31,7 @@ def _pill(label, start, end, on_click):
 
 def login_view(page, on_success):
     page.clean()
-    page.bgcolor = BG
+    page.bgcolor = current_bg()
 
     info = settings.get_settings()
     page.title = info["app_name"]
@@ -64,11 +65,21 @@ def login_view(page, on_success):
             alignment=ft.MainAxisAlignment.CENTER,
         ),
         ft.Row(
-            [ft.Column(pill_boxes, spacing=14, width=420,
-                       horizontal_alignment=ft.CrossAxisAlignment.STRETCH)],
+            [ft.Container(content=ft.Column(pill_boxes, spacing=14,
+                          horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                          expand=True)],
             alignment=ft.MainAxisAlignment.CENTER,
         ),
     )
+    page.add(ft.Row(
+        [ft.TextButton(
+            "Subscribe to dev's channel",
+            icon=ft.Icons.PLAY_CIRCLE_OUTLINE,
+            on_click=lambda e: page.launch_url(YOUTUBE_CHANNEL_URL),
+            style=ft.ButtonStyle(color=MUTED),
+        )],
+        alignment=ft.MainAxisAlignment.CENTER,
+    ))
     page.update()
 
     steps = [(0.2, reveal(logo_box))] + [(0.35, reveal(b)) for b in pill_boxes]
@@ -77,10 +88,10 @@ def login_view(page, on_success):
 
 def open_form(page, label, expected_role, on_success):
     page.clean()
-    page.bgcolor = BG
+    page.bgcolor = current_bg()
 
-    email = field("Email", keyboard_type=ft.KeyboardType.EMAIL, width=360)
-    password = field("Password", password=True, can_reveal_password=True, width=360)
+    email = field("Email", keyboard_type=ft.KeyboardType.EMAIL)
+    password = field("Password", password=True, can_reveal_password=True)
     msg = ft.Text(color=RED)
 
     def do_login(e):
@@ -113,5 +124,5 @@ def open_form(page, label, expected_role, on_success):
         link_button("Back", lambda e: login_view(page, on_success)),
         msg,
     )
-    page.add(ft.Row([form], alignment=ft.MainAxisAlignment.CENTER))
+    page.add(ft.Row([ft.Container(content=form, expand=True)], alignment=ft.MainAxisAlignment.CENTER))
     page.update()

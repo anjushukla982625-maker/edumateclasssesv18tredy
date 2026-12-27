@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+build/
+tuition_app_v18.zip
+*.zip
+.env
+build/
+*.apk
+*.aab
+*.zip
+__pycache__/
+*.pyc
+.env
+supabase/.env

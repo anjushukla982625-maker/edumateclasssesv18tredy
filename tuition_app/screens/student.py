@@ -3,9 +3,11 @@
 import threading
 import time
 import traceback
+import uuid
+from services import api
 import flet as ft
 from services import auth, db, storage
-from screens.theme import (BG, TEXT, MUTED, RED, ACCENT, header, card, section_title,
+from screens.theme import (empty_state, current_bg, BG, TEXT, MUTED, RED, ACCENT, header, card, section_title,
                            field, primary_button, link_button, section_nav, card_grid,
                            flush_reveals, avatar_widget)
 from screens.notices import notices_view
@@ -52,7 +54,7 @@ def _is_correct(q, mine):
 
 def student_view(page, session, on_logout):
     page.clean()
-    page.bgcolor = BG
+    page.bgcolor = current_bg()
     token = session["token"]
     msg = ft.Text(color=RED)
     body = card_grid()
@@ -60,7 +62,7 @@ def student_view(page, session, on_logout):
     header_holder = ft.Container()
 
     # ---------- Account fields ----------
-    name_f = field("Your name", width=360, value=session["name"])
+    name_f = field("Your name", value=session["name"])
     avatar_chosen = {"path": None, "ext": None}
     avatar_status = ft.Text(
         color=MUTED if session.get("avatar_key") else RED,
@@ -68,13 +70,13 @@ def student_view(page, session, on_logout):
         else "Picture: not set. Tap Choose picture, then Save profile.",
     )
     avatar_holder = ft.Container()
-    email_f = field("Your email", width=360, keyboard_type=ft.KeyboardType.EMAIL)
-    current_f = field("Current password", password=True, can_reveal_password=True, width=360)
-    new_f = field("New password", password=True, can_reveal_password=True, width=360)
+    email_f = field("Your email", keyboard_type=ft.KeyboardType.EMAIL)
+    current_f = field("Current password", password=True, can_reveal_password=True)
+    new_f = field("New password", password=True, can_reveal_password=True)
 
     def refresh_header():
         header_holder.content = header(f"Welcome, {session['name']}", "Student",
-                                       lambda e: on_logout(), _avatar_url(session))
+                                       lambda e: (current_test.update(id=None), on_logout()), _avatar_url(session))
 
     def on_pick(ev):
         if not ev.files:
@@ -101,22 +103,21 @@ def student_view(page, session, on_logout):
     page.overlay.append(picker)
 
     # ---------- PDFs (search) ----------
-    pdf_search = field("Search by title or subject", width=360)
+    pdf_search = field("Search by title or subject")
     pdf_list = ft.Column(spacing=8)
     pdf_cache = []
 
     def open_pdf(pdf_id, key):
+        # The server counts the download only when it issues the link.
         try:
-            db.insert("downloads", {"pdf_id": pdf_id, "user_id": session["uid"]}, token)
-        except Exception:
-            traceback.print_exc()
-        try:
-            page.launch_url(storage.get_download_link(key))
+            url = storage.get_download_link(key)
         except Exception as ex:
             traceback.print_exc()
             msg.color = RED
             msg.value = f"Could not open the file: {str(ex)[:150]}"
             page.update()
+            return
+        page.launch_url(url)
 
     def draw_pdfs():
         query = (pdf_search.value or "").strip().lower()
@@ -124,9 +125,9 @@ def student_view(page, session, on_logout):
                  if not query or query in p["title"].lower() or query in p["b2_key"].lower()]
         pdf_list.controls = []
         if not pdf_cache:
-            pdf_list.controls.append(ft.Text("No files yet.", color=MUTED))
+            pdf_list.controls.append(empty_state("No files yet.", ft.Icons.PICTURE_AS_PDF))
         elif not shown:
-            pdf_list.controls.append(ft.Text("No match for your search.", color=MUTED))
+            pdf_list.controls.append(empty_state("No match for your search.", ft.Icons.SEARCH_OFF))
         for p in shown:
             pdf_list.controls.append(primary_button(
                 p["title"], lambda e, i=p["id"], k=p["b2_key"]: open_pdf(i, k),
@@ -150,43 +151,50 @@ def student_view(page, session, on_logout):
 
     # ---------- Tests ----------
     test_area = ft.Column(spacing=10)
+    current_test = {"id": None}   # only the newest test's timer may submit
 
     def start_test(e):
         test_area.controls.clear()
         try:
             qs = db.select("questions",
-                           "select=id,question,question_type,option_a,option_b,option_c,option_d,answer,answer_text&order=id",
+                           "select=id,question,question_type,option_a,option_b,option_c,option_d&order=id",
                            token)
+            done = db.select("attempt_answers", f"select=question_id&user_id=eq.{session['uid']}", token)
+            done_ids = {d["question_id"] for d in done}
+            qs = [q for q in qs if q["id"] not in done_ids]
         except Exception as ex:
             msg.color = RED
             msg.value = f"Could not load tests: {str(ex)[:150]}"
             page.update()
             return
         if not qs:
-            test_area.controls.append(ft.Text("No questions yet.", color=MUTED))
+            test_area.controls.append(empty_state("No new questions. You have answered them all.", ft.Icons.QUIZ))
             page.update()
             return
 
         answers = {}
-        state = {"done": False}
+        state = {"done": False, "busy": False, "attempt_id": str(uuid.uuid4())}
         timer_label = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=ACCENT)
+        retry_btn = primary_button("Retry save", lambda e: submit(), icon=ft.Icons.REFRESH)
+        retry_btn.visible = False
 
         def choose(q_id):
             def handler(ev):
-                answers[q_id] = ev.control.value
+                answers[str(q_id)] = ev.control.value
             return handler
 
         def typed(q_id):
             def handler(ev):
-                answers[q_id] = ev.control.value
+                answers[str(q_id)] = ev.control.value
             return handler
 
+        current_test["id"] = state["attempt_id"]
         test_area.controls.append(timer_label)
         for number, q in enumerate(qs, start=1):
             test_area.controls.append(
                 ft.Text(f"{number}. {q['question']}", weight=ft.FontWeight.BOLD, color=TEXT))
             if q.get("question_type") == "short":
-                test_area.controls.append(field("Your answer", width=360, on_change=typed(q["id"])))
+                test_area.controls.append(field("Your answer", on_change=typed(q["id"])))
             else:
                 test_area.controls.append(ft.RadioGroup(
                     on_change=choose(q["id"]),
@@ -198,42 +206,54 @@ def student_view(page, session, on_logout):
                     ]),
                 ))
 
-        def submit(ev=None):
-            if state["done"]:
-                return
-            state["done"] = True
-            score = sum(1 for q in qs if _is_correct(q, answers.get(q["id"])))
-            try:
-                db.insert("scores", {"user_id": session["uid"], "score": score, "total": len(qs)}, token)
-            except Exception as ex:
-                traceback.print_exc()
-                msg.color = RED
-                msg.value = f"Could not save your score: {str(ex)[:150]}"
-
+        def show_result(result):
             test_area.controls.clear()
-            test_area.controls.append(ft.Text(f"You scored {score} / {len(qs)}",
-                                              size=22, weight=ft.FontWeight.BOLD, color=ACCENT))
+            test_area.controls.append(ft.Text(
+                f"You scored {result['score']} / {result['total']}",
+                size=22, weight=ft.FontWeight.BOLD, color=ACCENT))
+            test_area.controls.append(ft.Text(
+                "Short answers are checked by AI. Your teacher reviews them and can change the score.",
+                color=MUTED, size=12))
             test_area.controls.append(section_title("Answer review"))
-            for number, q in enumerate(qs, start=1):
-                mine = answers.get(q["id"])
-                right = _is_correct(q, mine)
-                if q.get("question_type") == "short":
-                    correct_text = (q.get("answer_text") or "").split("/")[0].strip()
-                    your_text = mine or "not answered"
-                else:
-                    correct_text = f"{q['answer'].upper()}) {q['option_' + q['answer']]}"
-                    your_text = f"{mine.upper()}) {q['option_' + mine]}" if mine else "not answered"
+            for number, item in enumerate(result["review"], start=1):
                 test_area.controls.append(card(
-                    ft.Text(f"{number}. {q['question']}", weight=ft.FontWeight.BOLD, color=TEXT),
-                    ft.Text(("Correct" if right else "Wrong") + f". Your answer: {your_text}",
-                            color=ACCENT if right else RED),
-                    ft.Text(f"Correct answer: {correct_text}", color=MUTED),
+                    ft.Text(f"{number}. {item['question']}", weight=ft.FontWeight.BOLD, color=TEXT),
+                    ft.Text({True: "Correct", False: "Wrong", None: "Waiting for teacher"}[item["right"]]
+                            + f". Your answer: {item['your']}",
+                            color={True: ACCENT, False: RED, None: MUTED}[item["right"]]),
+                    ft.Text(("Teacher checked" if item.get("checked") else f"AI: {item.get('reason') or 'exact match'}")
+                            if item.get("short") else "", color=MUTED, size=12),
+                    ft.Text(f"Correct answer: {item['correct']}", color=MUTED),
                 ))
             page.update()
 
+        def submit(ev=None):
+            # Retry-safe: the same attempt_id is sent again, so the server never saves two scores.
+            if state["done"] or state["busy"]:
+                return
+            state["busy"] = True
+            msg.value = ""
+            retry_btn.visible = False
+            page.update()
+            try:
+                result = api.submit_test(token, state["attempt_id"], dict(answers),
+                                         [q["id"] for q in qs])
+            except Exception as ex:
+                traceback.print_exc()
+                state["busy"] = False
+                msg.color = RED
+                msg.value = (f"Could not save your score: {str(ex)[:150]}. "
+                             "Your answers are kept. Tap Retry save.")
+                retry_btn.visible = True
+                page.update()
+                return
+            state["done"] = True
+            state["busy"] = False
+            show_result(result)
+
         def tick():
             for remaining in range(TEST_SECONDS, -1, -1):
-                if state["done"]:
+                if state["done"] or current_test["id"] != state["attempt_id"]:
                     return
                 timer_label.value = f"Time left: {remaining // 60:02d}:{remaining % 60:02d}"
                 try:
@@ -245,6 +265,7 @@ def student_view(page, session, on_logout):
                 time.sleep(1)
             submit()
 
+        test_area.controls.append(retry_btn)
         test_area.controls.append(primary_button("Submit answers", submit, icon=ft.Icons.CHECK))
         page.update()
         threading.Thread(target=tick, daemon=True).start()
@@ -256,7 +277,7 @@ def student_view(page, session, on_logout):
                              f"select=score,total,taken_at&user_id=eq.{session['uid']}&order=taken_at.desc",
                              token)
             if not rows:
-                history.controls.append(ft.Text("No tests taken yet.", color=MUTED))
+                history.controls.append(empty_state("No tests taken yet.", ft.Icons.QUIZ))
             for r in rows:
                 pct = round(100 * r["score"] / r["total"]) if r["total"] else 0
                 history.controls.append(ft.Text(
@@ -286,7 +307,7 @@ def student_view(page, session, on_logout):
         if avatar_chosen["path"]:
             key = f"avatars/{session['uid']}.{avatar_chosen['ext']}"
             try:
-                storage.upload_file(avatar_chosen["path"], key)
+                key = storage.upload_avatar(avatar_chosen["path"], f"{session['uid']}.{avatar_chosen['ext']}")
             except Exception as ex:
                 traceback.print_exc()
                 msg.color = RED

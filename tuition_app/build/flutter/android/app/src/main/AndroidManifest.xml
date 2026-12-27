@@ -11,7 +11,7 @@
 
     <!--  -->
     <application
-        android:label="edumate classes"
+        android:label="D2 Learning Hub"
         android:name="${applicationName}"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher">

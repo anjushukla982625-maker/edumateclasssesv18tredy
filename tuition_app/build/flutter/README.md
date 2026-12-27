@@ -1,4 +1,4 @@
-# edumate classes
+# D2 Learning Hub
 
 
 
@@ -6,7 +6,7 @@
 
 * `edumate_classes` - project name - lowercase, no spaces, i.e. "snake_case" identifier - used as a package name, iOS/macOS/Android bundle name and Windows/Linux executable file name.
 * `` - project description.
-* `edumate classes` - project display name that is shown in window titles and about app dialogs.
+* `D2 Learning Hub` - project display name that is shown in window titles and about app dialogs.
 * `airweight.edumate` - org name in reverse domain name notation, e.g. `com.mycompany.myproject`.
 * `Your Company` - the name of the company.
 * `Copyright (c) 2023 Your Company` - the name of the company.

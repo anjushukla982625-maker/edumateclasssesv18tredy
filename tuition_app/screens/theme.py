@@ -1,4 +1,5 @@
 # screens/theme.py - shared colors, widgets, the header with a round photo, and animations.
+import datetime
 import os
 import threading as _threading
 import time as _time
@@ -10,7 +11,20 @@ FIELD = "#1b2360"
 ACCENT = "#14c25e"
 TEXT = "#ffffff"
 MUTED = "#b8c0e6"
+BORDER = "#3a4696"
 RED = "#ff6b6b"
+
+
+def current_bg():
+    """Background color for the phone's clock: morning blue, afternoon indigo, evening plum, night navy."""
+    hour = datetime.datetime.now().hour
+    if 5 <= hour < 12:
+        return "#1e3a5f"
+    if 12 <= hour < 17:
+        return BG
+    if 17 <= hour < 20:
+        return "#3b1f4a"
+    return "#0f1433"
 
 BANNER_FILE = "banner.png"
 HAS_BANNER = os.path.exists(os.path.join("assets", BANNER_FILE))
@@ -73,14 +87,15 @@ def header(title, subtitle, on_logout=None, avatar_url=None):
 
 
 def card(*controls):
-    """A rounded panel that groups related controls."""
+    """A rounded panel that groups related controls. Full width on phones, capped on tablets."""
     return ft.Container(
-        content=ft.Column(list(controls), spacing=8),
-        width=460,
-        padding=18,
+        content=ft.Column(list(controls), spacing=10,
+                          horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+        padding=16,
         bgcolor=CARD,
         border_radius=16,
-        shadow=ft.BoxShadow(blur_radius=10, color="#55000000"),
+        border=ft.border.all(1, BORDER),
+        shadow=ft.BoxShadow(blur_radius=14, color="#40000000", offset=ft.Offset(0, 4)),
     )
 
 
@@ -89,6 +104,7 @@ def section_title(text):
 
 
 def field(label, **kwargs):
+    kwargs.pop("width", None)   # fields fill the card width instead of a fixed size
     return ft.TextField(
         label=label,
         border_radius=12,
@@ -109,8 +125,10 @@ def primary_button(text, on_click, icon=None, color=ACCENT):
         on_click=on_click,
         bgcolor=color,
         color="white",
-        height=46,
-        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12)),
+        elevation=2,
+        height=48,
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),
+                             padding=ft.padding.symmetric(horizontal=20, vertical=12)),
     )
 
 
@@ -119,26 +137,29 @@ def link_button(text, on_click):
 
 
 def section_nav(options, on_pick, selected=None):
-    """Row of section buttons. options is a list of (label, icon)."""
-    buttons = []
+    """Horizontal tab bar with icons. Swipe sideways when there are many sections."""
+    tabs = []
     for label, icon in options:
         active = label == selected
-        buttons.append(ft.ElevatedButton(
-            label,
-            icon=icon,
-            on_click=lambda e, l=label: on_pick(l),
+        tabs.append(ft.Container(
+            content=ft.Row(
+                [ft.Icon(icon, size=16, color=TEXT),
+                 ft.Text(label, size=14, weight=ft.FontWeight.W_600, color=TEXT)],
+                spacing=6, tight=True,
+            ),
+            padding=ft.padding.symmetric(horizontal=14, vertical=10),
+            border_radius=20,
             bgcolor=ACCENT if active else CARD,
-            color="white",
-            height=42,
-            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12)),
+            border=ft.border.all(1, ACCENT if active else BORDER),
+            ink=True,
+            on_click=lambda e, l=label: on_pick(l),
         ))
-    return ft.Row(buttons, wrap=True, spacing=8, run_spacing=8)
+    return ft.Row(tabs, scroll=ft.ScrollMode.AUTO, spacing=8)
 
 
 def card_grid():
-    """Cards flow side by side on wide screens and stack on phones."""
-    return ft.Row(wrap=True, spacing=14, run_spacing=14,
-                  vertical_alignment=ft.CrossAxisAlignment.START)
+    """Cards stack top to bottom and fill the screen width on phones."""
+    return ft.Column(spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
 
 
 # ---------- Animations ----------
@@ -177,3 +198,15 @@ def flush_reveals(page, gap=0.15):
     PENDING.clear()
     if boxes:
         play(page, [(0.05 if i == 0 else gap, reveal(b)) for i, b in enumerate(boxes)])
+
+def empty_state(text, icon=ft.Icons.INBOX):
+    """A friendly placeholder for a list with nothing in it."""
+    return ft.Container(
+        content=ft.Column(
+            [ft.Container(ft.Icon(icon, size=34, color=ACCENT), bgcolor=FIELD,
+                          width=68, height=68, border_radius=34, alignment=ft.alignment.center),
+             ft.Text(text, color=MUTED, text_align=ft.TextAlign.CENTER)],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=10),
+        alignment=ft.alignment.center,
+        padding=ft.padding.symmetric(vertical=22, horizontal=12),
+    )
