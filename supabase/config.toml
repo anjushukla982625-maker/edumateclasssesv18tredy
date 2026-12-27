@@ -1,9 +1,0 @@
-project_id = "dgwlsvdcdtvivjvubzss"
-
-# These two are public on purpose: the reset page and the school logo.
-# Every other function checks the user itself.
-[functions.sign-link]
-verify_jwt = false
-
-[functions.reset-page]
-verify_jwt = false
