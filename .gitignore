@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+build/
+tuition_app_v18.zip
+*.zip
+.env
+
+*.jks
+*.keystore
