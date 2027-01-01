@@ -1,0 +1,2704 @@
+diff -ruN /tmp/d12/.gitignore /home/claude/work/d12/.gitignore
+--- /tmp/d12/.gitignore	2026-12-27 07:27:51.000000000 +0000
++++ /home/claude/work/d12/.gitignore	2027-01-01 06:30:44.260831232 +0000
+@@ -7,3 +7,8 @@
+ 
+ *.jks
+ *.keystore
++
++# Signing secrets: never commit
++*.jks
++*.keystore
++config.py
+diff -ruN /tmp/d12/SIGNING.md /home/claude/work/d12/SIGNING.md
+--- /tmp/d12/SIGNING.md	1970-01-01 00:00:00.000000000 +0000
++++ /home/claude/work/d12/SIGNING.md	2027-01-01 06:30:44.260831232 +0000
+@@ -0,0 +1,37 @@
++# Android release signing (do this yourself, once)
++
++Your signing key (.jks) is a secret. Create it on YOUR computer. Never upload it
++to chats, GitHub, or this project folder. Keep a backup somewhere safe (for
++example, an encrypted drive). If you lose it, you cannot publish updates to the
++same app.
++
++## 1. Create the keystore (once)
++Run this in a terminal (Java's keytool must be installed):
++
++    keytool -genkeypair -v -keystore ~/d2-release.jks -alias d2 -keyalg RSA -keysize 2048 -validity 10000
++
++keytool will ask for a password (write it down in a password manager) and some
++details such as your name and organisation. Remember the alias (d2) and password.
++
++## 2. Build a signed APK
++Keep the passwords out of files. Set them as environment variables for the session:
++
++    export KEYSTORE_PASS='your-store-password'
++    export KEY_PASS='your-key-password'
++
++Then, from the tuition_app folder, check the exact flag names for your Flet version:
++
++    flet build apk --help
++
++and pass the keystore using the flags listed there (the README mentions
++--android-signing-key-store and related flags). Use the alias "d2".
++
++## 3. Google Play (optional)
++If you publish on Google Play, enrol in "Play App Signing" in the Play Console.
++Google then holds the app's final signing key, and your upload key can be reset
++if it is ever lost. Upload the .aab or .apk signed with your upload key.
++
++## Rules
++- Never commit the .jks file or passwords to Git (.gitignore should list *.jks).
++- Never commit or share config.py: it holds your Supabase and Backblaze keys.
++- If any key leaks, rotate it in the provider dashboard.
+diff -ruN /tmp/d12/UI_CHANGES.diff /home/claude/work/d12/UI_CHANGES.diff
+--- /tmp/d12/UI_CHANGES.diff	1970-01-01 00:00:00.000000000 +0000
++++ /home/claude/work/d12/UI_CHANGES.diff	2027-01-01 15:11:29.950219684 +0000
+@@ -0,0 +1,1346 @@
++diff -ruN /tmp/d12/.gitignore /home/claude/work/d12/.gitignore
++--- /tmp/d12/.gitignore	2026-12-27 07:27:51.000000000 +0000
+++++ /home/claude/work/d12/.gitignore	2027-01-01 06:30:44.260831232 +0000
++@@ -7,3 +7,8 @@
++ 
++ *.jks
++ *.keystore
+++
+++# Signing secrets: never commit
+++*.jks
+++*.keystore
+++config.py
++diff -ruN /tmp/d12/SIGNING.md /home/claude/work/d12/SIGNING.md
++--- /tmp/d12/SIGNING.md	1970-01-01 00:00:00.000000000 +0000
+++++ /home/claude/work/d12/SIGNING.md	2027-01-01 06:30:44.260831232 +0000
++@@ -0,0 +1,37 @@
+++# Android release signing (do this yourself, once)
+++
+++Your signing key (.jks) is a secret. Create it on YOUR computer. Never upload it
+++to chats, GitHub, or this project folder. Keep a backup somewhere safe (for
+++example, an encrypted drive). If you lose it, you cannot publish updates to the
+++same app.
+++
+++## 1. Create the keystore (once)
+++Run this in a terminal (Java's keytool must be installed):
+++
+++    keytool -genkeypair -v -keystore ~/d2-release.jks -alias d2 -keyalg RSA -keysize 2048 -validity 10000
+++
+++keytool will ask for a password (write it down in a password manager) and some
+++details such as your name and organisation. Remember the alias (d2) and password.
+++
+++## 2. Build a signed APK
+++Keep the passwords out of files. Set them as environment variables for the session:
+++
+++    export KEYSTORE_PASS='your-store-password'
+++    export KEY_PASS='your-key-password'
+++
+++Then, from the tuition_app folder, check the exact flag names for your Flet version:
+++
+++    flet build apk --help
+++
+++and pass the keystore using the flags listed there (the README mentions
+++--android-signing-key-store and related flags). Use the alias "d2".
+++
+++## 3. Google Play (optional)
+++If you publish on Google Play, enrol in "Play App Signing" in the Play Console.
+++Google then holds the app's final signing key, and your upload key can be reset
+++if it is ever lost. Upload the .aab or .apk signed with your upload key.
+++
+++## Rules
+++- Never commit the .jks file or passwords to Git (.gitignore should list *.jks).
+++- Never commit or share config.py: it holds your Supabase and Backblaze keys.
+++- If any key leaks, rotate it in the provider dashboard.
++diff -ruN /tmp/d12/supabase/RUN_THIS.sql /home/claude/work/d12/supabase/RUN_THIS.sql
++--- /tmp/d12/supabase/RUN_THIS.sql	1970-01-01 00:00:00.000000000 +0000
+++++ /home/claude/work/d12/supabase/RUN_THIS.sql	2027-01-01 14:53:20.169364590 +0000
++@@ -0,0 +1,107 @@
+++-- =====================================================================
+++-- D2 Learning Hub: RUN THIS ONE FILE in Supabase (SQL Editor -> New query -> Run).
+++-- It replaces all older migration files. Safe to run more than once.
+++-- Assumes the earlier setup (tables, is_teacher(), is_driver()) already exists.
+++-- =====================================================================
+++begin;
+++
+++-- ---------- 1. Columns ----------
+++alter table profiles add column if not exists institution text
+++  check (institution in ('tuition', 'college'));
+++alter table profiles add column if not exists disabled boolean not null default false;
+++
+++alter table notices add column if not exists audience text not null default 'all'
+++  check (audience in ('all', 'tuition', 'college'));
+++
+++-- ---------- 2. Student self sign-up ----------
+++-- Stores institution and class from the sign-up form. Only accepted values are saved.
+++create or replace function public.handle_new_user() returns trigger
+++language plpgsql security definer set search_path = public as $$
+++declare
+++  inst text := lower(coalesce(new.raw_user_meta_data->>'institution', ''));
+++begin
+++  if coalesce(new.raw_user_meta_data->>'self_signup', '') <> 'true' then
+++    return new;
+++  end if;
+++  insert into public.profiles (id, role, full_name, institution, class_name)
+++  values (
+++    new.id,
+++    'student',
+++    coalesce(nullif(trim(new.raw_user_meta_data->>'full_name'), ''), 'Student'),
+++    case when inst in ('tuition', 'college') then inst else null end,
+++    nullif(trim(new.raw_user_meta_data->>'class_name'), '')
+++  )
+++  on conflict (id) do nothing;
+++  return new;
+++end $$;
+++
+++drop trigger if exists on_auth_user_created on auth.users;
+++create trigger on_auth_user_created
+++  after insert on auth.users
+++  for each row execute function public.handle_new_user();
+++
+++-- ---------- 3. Teachers can remove / restore student access ----------
+++drop policy if exists "teachers update students" on profiles;
+++create policy "teachers update students" on profiles for update to authenticated
+++  using (public.is_teacher() and role = 'student')
+++  with check (role = 'student');
+++
+++-- ---------- 4. Notices: shown by audience and class ----------
+++drop policy if exists "read notices" on notices;
+++create policy "read notices" on notices for select to authenticated using (
+++  public.is_teacher() or public.is_driver()
+++  or (
+++    (class_name is null or class_name = (select p.class_name from profiles p where p.id = auth.uid()))
+++    and (audience = 'all' or audience = (select p.institution from profiles p where p.id = auth.uid()))
+++  )
+++);
+++
+++-- ---------- 5. FEES: teachers and TUITION students only ----------
+++-- Remove every existing policy on fees first, so no old policy can still let college students in.
+++do $$
+++declare p record;
+++begin
+++  for p in select policyname from pg_policies where schemaname = 'public' and tablename = 'fees' loop
+++    execute format('drop policy %I on public.fees', p.policyname);
+++  end loop;
+++end $$;
+++
+++alter table fees enable row level security;
+++
+++create policy "teachers manage fees" on fees for all to authenticated
+++  using (public.is_teacher())
+++  with check (public.is_teacher());
+++
+++-- Only TUITION students can read their own fees. College students and students with no type cannot.
+++create policy "tuition students read own fees" on fees for select to authenticated
+++  using (
+++    student_id = auth.uid()
+++    and exists (
+++      select 1 from profiles p
+++      where p.id = auth.uid() and p.institution = 'tuition' and not p.disabled
+++    )
+++  );
+++
+++-- ---------- 6. Students cannot change their own role, institution, class or access ----------
+++-- Without this, a college student could edit their own profile to become "tuition" and see Fees.
+++create or replace function public.protect_profile_fields() returns trigger
+++language plpgsql security definer set search_path = public as $$
+++begin
+++  -- No logged-in user (SQL Editor / server) or a teacher may change these fields.
+++  if auth.uid() is null or auth.role() = 'service_role' or public.is_teacher() then
+++    return new;
+++  end if;
+++  if new.role is distinct from old.role
+++     or new.institution is distinct from old.institution
+++     or new.disabled is distinct from old.disabled
+++     or new.class_name is distinct from old.class_name then
+++    raise exception 'You are not allowed to change this field';
+++  end if;
+++  return new;
+++end $$;
+++
+++drop trigger if exists protect_profile_fields on profiles;
+++create trigger protect_profile_fields before update on profiles
+++  for each row execute function public.protect_profile_fields();
+++
+++commit;
++diff -ruN /tmp/d12/supabase/migrations/20261226000000_security_fix.sql /home/claude/work/d12/supabase/migrations/20261226000000_security_fix.sql
++--- /tmp/d12/supabase/migrations/20261226000000_security_fix.sql	2026-12-26 10:10:23.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20261226000000_security_fix.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,163 +0,0 @@
++-begin;
++-
++--- 1. Separate role checks
++-create or replace function public.is_teacher() returns boolean
++-language sql stable security definer set search_path = public as $$
++-  select exists (select 1 from profiles where id = auth.uid() and role = 'teacher')
++-$$;
++-
++-create or replace function public.is_driver() returns boolean
++-language sql stable security definer set search_path = public as $$
++-  select exists (select 1 from profiles where id = auth.uid() and role = 'driver')
++-$$;
++-
++--- 2. Profiles
++-drop policy if exists "read own profile" on profiles;
++-drop policy if exists "staff read all profiles" on profiles;
++-create policy "read profiles" on profiles for select to authenticated
++-  using (id = auth.uid() or role = 'teacher' or public.is_teacher());
++-
++--- 3. PDFs and videos: clients may only read. Writes go through the api function.
++-drop policy if exists "teachers add pdfs" on pdfs;
++-drop policy if exists "staff delete pdfs" on pdfs;
++-revoke insert, update, delete on pdfs from authenticated;
++-
++-drop policy if exists "staff manage videos" on videos;
++-revoke insert, update, delete on videos from authenticated;
++-
++--- 4. Questions and answers
++-drop policy if exists "teachers add questions" on questions;
++-revoke insert, update, delete on questions from authenticated;
++-
++-create table if not exists question_answers (
++-  question_id bigint primary key references questions(id) on delete cascade,
++-  answer text,
++-  answer_text text
++-);
++-alter table question_answers enable row level security;
++-revoke all on question_answers from anon, authenticated;
++-
++-insert into question_answers (question_id, answer, answer_text)
++-  select id, answer, answer_text from questions
++-  on conflict (question_id) do nothing;
++-
++-alter table questions drop column if exists answer;
++-alter table questions drop column if exists answer_text;
++-
++--- 5. Scores
++-alter table scores add column if not exists attempt_id uuid unique;
++-alter table scores drop constraint if exists scores_range;
++-alter table scores add constraint scores_range
++-  check (total > 0 and score >= 0 and score <= total) not valid;
++-
++-drop policy if exists "insert own scores" on scores;
++-drop policy if exists "staff read all scores" on scores;
++-revoke insert, update, delete on scores from authenticated;
++-create policy "teachers read all scores" on scores for select to authenticated
++-  using (public.is_teacher());
++-
++--- 6. Downloads
++-drop policy if exists "students log own downloads" on downloads;
++-drop policy if exists "staff read downloads" on downloads;
++-revoke insert on downloads from authenticated;
++-create policy "teachers read downloads" on downloads for select to authenticated
++-  using (public.is_teacher());
++-
++--- 7. Notices
++-alter table notices add column if not exists source_role text not null default 'teacher'
++-  check (source_role in ('teacher', 'driver'));
++-
++-create or replace function public.stamp_notice() returns trigger
++-language plpgsql security definer set search_path = public as $$
++-declare r text;
++-begin
++-  select role into r from profiles where id = auth.uid();
++-  if r is null or r not in ('teacher', 'driver') then
++-    raise exception 'Only staff can post notices';
++-  end if;
++-  new.source_role := r;
++-  new.posted_by := auth.uid();
++-  return new;
++-end $$;
++-
++-drop trigger if exists notices_stamp on notices;
++-create trigger notices_stamp before insert on notices
++-  for each row execute function public.stamp_notice();
++-
++-drop policy if exists "everyone reads notices" on notices;
++-drop policy if exists "staff post notices" on notices;
++-drop policy if exists "staff delete notices" on notices;
++-revoke update on notices from authenticated;
++-
++-create policy "read notices" on notices for select to authenticated using (
++-  class_name is null or public.is_teacher() or public.is_driver()
++-  or class_name = (select p.class_name from profiles p where p.id = auth.uid()));
++-create policy "staff post notices" on notices for insert to authenticated
++-  with check (public.is_teacher() or public.is_driver());
++-create policy "delete notices" on notices for delete to authenticated using (
++-  public.is_teacher()
++-  or (public.is_driver() and source_role = 'driver' and posted_by = auth.uid()));
++-
++--- 8. Fees
++-alter table fees drop constraint if exists fees_amount_positive;
++-alter table fees add constraint fees_amount_positive check (amount > 0) not valid;
++-alter table fees drop constraint if exists fees_month_format;
++-alter table fees add constraint fees_month_format
++-  check (month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$') not valid;
++-
++-drop policy if exists "staff manage fees" on fees;
++-create policy "teachers manage fees" on fees for all to authenticated
++-  using (public.is_teacher()) with check (public.is_teacher());
++-
++--- 9. Timetable (the app uses table "subjects")
++-create table if not exists subjects (
++-  id bigint generated always as identity primary key,
++-  subject text not null,
++-  class_name text not null,
++-  day text,
++-  start_time text not null,
++-  teacher_name text,
++-  teacher_id uuid references auth.users on delete set null
++-);
++-alter table subjects add column if not exists teacher_id uuid references auth.users on delete set null;
++-alter table subjects drop constraint if exists subjects_day_valid;
++-alter table subjects add constraint subjects_day_valid check (day is null or day in
++-  ('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')) not valid;
++-alter table subjects drop constraint if exists subjects_start_time_format;
++-alter table subjects add constraint subjects_start_time_format
++-  check (start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$') not valid;
++-
++-alter table subjects enable row level security;
++-grant select, insert, update, delete on subjects to authenticated;
++-drop policy if exists "everyone reads subjects" on subjects;
++-drop policy if exists "teachers manage subjects" on subjects;
++-create policy "everyone reads subjects" on subjects for select to authenticated using (true);
++-create policy "teachers manage subjects" on subjects for all to authenticated
++-  using (public.is_teacher()) with check (public.is_teacher());
++-
++--- 10. Attendance
++-drop policy if exists "staff manage attendance" on attendance;
++-create policy "teachers manage attendance" on attendance for all to authenticated
++-  using (public.is_teacher()) with check (public.is_teacher());
++-
++--- 11. Old timetable table is no longer used
++-drop policy if exists "staff manage timetable" on timetable;
++-
++--- 12. App versions (update prompt)
++-create table if not exists app_versions (
++-  platform text primary key default 'android',
++-  latest_build int not null,
++-  min_build int not null default 1,
++-  latest_version text not null,
++-  download_url text not null,
++-  message text
++-);
++-alter table app_versions enable row level security;
++-grant select on app_versions to anon, authenticated;
++-drop policy if exists "anyone reads versions" on app_versions;
++-create policy "anyone reads versions" on app_versions for select to anon, authenticated using (true);
++-
++--- 13. Remove the old catch-all role check
++-drop function if exists public.is_staff();
++-
++-commit;
++diff -ruN /tmp/d12/supabase/migrations/20261226000100_videos_and_timetable_fix.sql /home/claude/work/d12/supabase/migrations/20261226000100_videos_and_timetable_fix.sql
++--- /tmp/d12/supabase/migrations/20261226000100_videos_and_timetable_fix.sql	2026-12-26 10:10:23.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20261226000100_videos_and_timetable_fix.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,18 +0,0 @@
++--- Run AFTER 20261226000000_security_fix.sql.
++--- The app stores videos in column b2_key. The original SQL file had "url" instead.
++-begin;
++-
++-alter table videos add column if not exists b2_key text;
++-alter table videos add column if not exists subject text;
++-do $$
++-begin
++-  if exists (select 1 from information_schema.columns
++-             where table_name = 'videos' and column_name = 'url') then
++-    alter table videos alter column url drop not null;
++-  end if;
++-end $$;
++-
++--- Videos that were saved with a key in "url" get it copied to b2_key.
++-update videos set b2_key = url where b2_key is null and url like 'videos/%';
++-
++-commit;
++diff -ruN /tmp/d12/supabase/migrations/20261227000000_ai_grading.sql /home/claude/work/d12/supabase/migrations/20261227000000_ai_grading.sql
++--- /tmp/d12/supabase/migrations/20261227000000_ai_grading.sql	2026-12-26 13:35:17.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20261227000000_ai_grading.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,19 +0,0 @@
++-create table if not exists attempt_answers (
++-  id bigint generated always as identity primary key,
++-  attempt_id uuid not null,
++-  user_id uuid not null references auth.users(id) on delete cascade,
++-  question_type text not null,
++-  question text not null,
++-  given text not null,
++-  expected text not null,
++-  ai_ok boolean,
++-  ai_reason text,
++-  teacher_ok boolean,
++-  created_at timestamptz not null default now()
++-);
++-alter table attempt_answers enable row level security;
++-revoke all on attempt_answers from anon, authenticated;
++-grant select on attempt_answers to authenticated;
++-create policy "read attempt answers" on attempt_answers for select to authenticated
++-  using (user_id = auth.uid() or public.is_teacher());
++-grant select, insert, update, delete on attempt_answers to service_role;
++diff -ruN /tmp/d12/supabase/migrations/20261228000000_retakes.sql /home/claude/work/d12/supabase/migrations/20261228000000_retakes.sql
++--- /tmp/d12/supabase/migrations/20261228000000_retakes.sql	2026-12-26 13:40:25.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20261228000000_retakes.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,3 +0,0 @@
++-alter table attempt_answers add column if not exists question_id bigint;
++-create unique index if not exists attempt_answers_once on attempt_answers (user_id, question_id);
++-grant select, insert, update, delete on attempt_answers, question_answers, questions to service_role;
++diff -ruN /tmp/d12/supabase/migrations/20261229000000_test_builder_and_cheating.sql /home/claude/work/d12/supabase/migrations/20261229000000_test_builder_and_cheating.sql
++--- /tmp/d12/supabase/migrations/20261229000000_test_builder_and_cheating.sql	2026-12-27 06:33:21.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20261229000000_test_builder_and_cheating.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,88 +0,0 @@
++--- Test builder + cheating section. Run AFTER the 20261228 retakes migration.
++-begin;
++-
++--- 1. Test sets: one row per test the teacher creates
++-create table if not exists test_sets (
++-  id bigint generated always as identity primary key,
++-  title text not null check (char_length(title) between 1 and 150),
++-  subject text,
++-  class_name text,
++-  total_marks int not null check (total_marks > 0),
++-  time_limit_minutes int not null check (time_limit_minutes between 1 and 300),
++-  published boolean not null default false,
++-  created_by uuid references auth.users on delete set null,
++-  created_at timestamptz not null default now(),
++-  -- Cheating section (set by the teacher for each test)
++-  cheating_check_enabled boolean not null default true,
++-  flag_after_exits int not null default 1 check (flag_after_exits >= 1),
++-  auto_submit_after_exits int not null default 2 check (auto_submit_after_exits >= 1),
++-  check (auto_submit_after_exits >= flag_after_exits)
++-);
++-
++--- 2. Questions shown to students (no answers in this table)
++-create table if not exists test_questions (
++-  id bigint generated always as identity primary key,
++-  test_id bigint not null references test_sets(id) on delete cascade,
++-  position int not null default 0,
++-  question_type text not null
++-    check (question_type in ('mcq', 'fill_blank', 'short', 'match', 'true_false')),
++-  prompt text not null check (char_length(prompt) between 1 and 1000),
++-  options jsonb,
++-  marks int not null check (marks > 0),
++-  shuffle_options boolean not null default true
++-);
++-
++--- 3. Answer key: only the server can read this
++-create table if not exists test_question_keys (
++-  question_id bigint primary key references test_questions(id) on delete cascade,
++-  answer jsonb,
++-  accepted_answers text[],
++-  marking_points text
++-);
++-
++--- 4. Every time a student leaves the test screen
++-create table if not exists test_exits (
++-  id bigint generated always as identity primary key,
++-  attempt_id uuid not null,
++-  user_id uuid not null references auth.users on delete cascade,
++-  test_id bigint references test_sets(id) on delete cascade,
++-  exit_number int not null,
++-  exited_at timestamptz not null default now()
++-);
++-
++--- 5. Scores get the test and the cheating result
++-alter table scores add column if not exists test_id bigint references test_sets(id) on delete set null;
++-alter table scores add column if not exists exit_count int not null default 0;
++-alter table scores add column if not exists flagged boolean not null default false;
++-alter table scores add column if not exists auto_submitted boolean not null default false;
++-
++--- 6. Security: who can touch what
++-alter table test_sets enable row level security;
++-alter table test_questions enable row level security;
++-alter table test_question_keys enable row level security;
++-alter table test_exits enable row level security;
++-
++-revoke all on test_question_keys, test_exits from anon, authenticated;
++-grant select, insert, update, delete on test_sets, test_questions to authenticated;
++-grant select on test_exits to authenticated;
++-grant select, insert, update, delete on test_sets, test_questions, test_question_keys, test_exits to service_role;
++-
++-drop policy if exists "teachers manage test sets" on test_sets;
++-drop policy if exists "students read published tests" on test_sets;
++-create policy "teachers manage test sets" on test_sets for all to authenticated
++-  using (public.is_teacher()) with check (public.is_teacher());
++-create policy "students read published tests" on test_sets for select to authenticated
++-  using (published = true);
++-
++-drop policy if exists "teachers manage test questions" on test_questions;
++-drop policy if exists "students read questions of published tests" on test_questions;
++-create policy "teachers manage test questions" on test_questions for all to authenticated
++-  using (public.is_teacher()) with check (public.is_teacher());
++-create policy "students read questions of published tests" on test_questions for select to authenticated
++-  using (exists (select 1 from test_sets t where t.id = test_id and t.published = true));
++-
++-drop policy if exists "teachers read exits" on test_exits;
++-create policy "teachers read exits" on test_exits for select to authenticated
++-  using (public.is_teacher());
++-
++-commit;
++diff -ruN /tmp/d12/supabase/migrations/20261230000000_test_attempt_answers.sql /home/claude/work/d12/supabase/migrations/20261230000000_test_attempt_answers.sql
++--- /tmp/d12/supabase/migrations/20261230000000_test_attempt_answers.sql	2026-12-27 06:42:45.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20261230000000_test_attempt_answers.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,30 +0,0 @@
++--- Per-question results for test sets. Run AFTER 20261229000000_test_builder_and_cheating.sql
++-begin;
++-
++-create table if not exists test_attempt_answers (
++-  attempt_id uuid not null,
++-  user_id uuid not null references auth.users on delete cascade,
++-  question_id bigint not null references test_questions(id) on delete cascade,
++-  question_prompt text not null,
++-  marks int not null,
++-  earned numeric not null default 0,
++-  correct boolean not null default false,
++-  your_answer text,
++-  correct_answer text,
++-  feedback text,
++-  primary key (attempt_id, question_id)
++-);
++-
++-alter table test_attempt_answers enable row level security;
++-revoke all on test_attempt_answers from anon, authenticated;
++-grant select on test_attempt_answers to authenticated;
++-grant select, insert, update, delete on test_attempt_answers to service_role;
++-
++-drop policy if exists "read own test answers" on test_attempt_answers;
++-drop policy if exists "teachers read test answers" on test_attempt_answers;
++-create policy "read own test answers" on test_attempt_answers for select to authenticated
++-  using (user_id = auth.uid());
++-create policy "teachers read test answers" on test_attempt_answers for select to authenticated
++-  using (public.is_teacher());
++-
++-commit;
++diff -ruN /tmp/d12/supabase/migrations/20261231000000_decimal_marks.sql /home/claude/work/d12/supabase/migrations/20261231000000_decimal_marks.sql
++--- /tmp/d12/supabase/migrations/20261231000000_decimal_marks.sql	2026-12-27 06:48:45.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20261231000000_decimal_marks.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,9 +0,0 @@
++--- Decimal marks (e.g. 2.5). Run AFTER 20261230000000_test_attempt_answers.sql
++-begin;
++-alter table test_sets alter column total_marks type numeric(6,2);
++-alter table test_questions alter column marks type numeric(6,2);
++-alter table test_attempt_answers alter column marks type numeric(6,2);
++-alter table test_attempt_answers alter column earned type numeric(6,2);
++-alter table scores alter column score type numeric(6,2);
++-alter table scores alter column total type numeric(6,2);
++-commit;
++diff -ruN /tmp/d12/supabase/migrations/20270101000000_test_hardening.sql /home/claude/work/d12/supabase/migrations/20270101000000_test_hardening.sql
++--- /tmp/d12/supabase/migrations/20270101000000_test_hardening.sql	2026-12-27 06:56:00.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20270101000000_test_hardening.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,10 +0,0 @@
++-begin;
++--- Students get questions only from the server (match answers were readable directly).
++-drop policy if exists "students read questions of published tests" on test_questions;
++-alter table test_attempt_answers add column if not exists needs_review boolean not null default false;
++--- One attempt per student per test. Skipped, with a notice, if old duplicates exist.
++-do $$ begin
++-  create unique index if not exists scores_one_per_test on scores (user_id, test_id) where test_id is not null;
++-exception when unique_violation then raise notice 'Old duplicate attempts exist; the server check still applies.';
++-end $$;
++-commit;
++diff -ruN /tmp/d12/supabase/migrations/20270102000000_test_archive.sql /home/claude/work/d12/supabase/migrations/20270102000000_test_archive.sql
++--- /tmp/d12/supabase/migrations/20270102000000_test_archive.sql	2026-12-28 09:58:26.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20270102000000_test_archive.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,4 +0,0 @@
++--- Archive support for tests. Run AFTER 20270101000000_test_hardening.sql
++-begin;
++-alter table test_sets add column if not exists archived boolean not null default false;
++-commit;
++diff -ruN /tmp/d12/supabase/migrations/20270103000000_question_required.sql /home/claude/work/d12/supabase/migrations/20270103000000_question_required.sql
++--- /tmp/d12/supabase/migrations/20270103000000_question_required.sql	2026-12-28 10:04:10.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20270103000000_question_required.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,4 +0,0 @@
++--- Required questions. Run AFTER 20270102000000_test_archive.sql
++-begin;
++-alter table test_questions add column if not exists required boolean not null default true;
++-commit;
++diff -ruN /tmp/d12/supabase/migrations/20270104000000_student_signup.sql /home/claude/work/d12/supabase/migrations/20270104000000_student_signup.sql
++--- /tmp/d12/supabase/migrations/20270104000000_student_signup.sql	2026-12-31 13:55:04.000000000 +0000
+++++ /home/claude/work/d12/supabase/migrations/20270104000000_student_signup.sql	1970-01-01 00:00:00.000000000 +0000
++@@ -1,23 +0,0 @@
++--- Student self sign-up. Run AFTER 20270103000000_question_required.sql
++--- Only sign-ups that the app marks as self_signup get a profile automatically.
++--- Teachers and drivers are still created by the admin, and the role is always 'student' here.
++-begin;
++-
++-create or replace function public.handle_new_user() returns trigger
++-language plpgsql security definer set search_path = public as $$
++-begin
++-  if coalesce(new.raw_user_meta_data->>'self_signup', '') <> 'true' then
++-    return new;
++-  end if;
++-  insert into public.profiles (id, role, full_name)
++-  values (new.id, 'student', coalesce(nullif(trim(new.raw_user_meta_data->>'full_name'), ''), 'Student'))
++-  on conflict (id) do nothing;
++-  return new;
++-end $$;
++-
++-drop trigger if exists on_auth_user_created on auth.users;
++-create trigger on_auth_user_created
++-  after insert on auth.users
++-  for each row execute function public.handle_new_user();
++-
++-commit;
++diff -ruN /tmp/d12/tuition_app/main.py /home/claude/work/d12/tuition_app/main.py
++--- /tmp/d12/tuition_app/main.py	2026-12-27 11:55:50.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/main.py	2027-01-01 14:19:49.049869863 +0000
++@@ -3,7 +3,7 @@
++ import time
++ import flet as ft
++ from services import auth, db, storage
++-from screens.theme import apply_theme, hour_color
+++from screens.theme import apply_theme
++ from screens import test_sets
++ from services.version import check_for_update
++ from services.network import is_online
++@@ -17,21 +17,10 @@
++ def main(page: ft.Page):
++     apply_theme(page)
++     db.store = page.client_storage
++-    auth.on_rotate = lambda t: page.client_storage.set("refresh_token", t)
+++    auth.on_rotate = None                      # sessions are never saved to the phone
+++    page.client_storage.remove("refresh_token")  # remove any login saved by an older version
++     page.title = "D2 Learning Hub"
++ 
++-    def follow_the_clock(shown):
++-        while True:
++-            time.sleep(60)
++-            if hour_color() != shown:
++-                shown = hour_color()
++-                try:
++-                    apply_theme(page)
++-                    page.update()
++-                except Exception:
++-                    return          # the app was closed
++-
++-    threading.Thread(target=follow_the_clock, args=(hour_color(),), daemon=True).start()
++     page.padding = 16
++     page.scroll = ft.ScrollMode.AUTO
++     page.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
++@@ -60,9 +49,6 @@
++         if not login_lock.acquire(blocking=False):
++             return
++         storage.set_token(session["token"])
++-        saved = auth.refresh_token_of(session["token"])
++-        if saved:
++-            page.client_storage.set("refresh_token", saved)
++         welcome_view(page, session, lambda: go_home(session))
++ 
++     def show_login():
++@@ -70,19 +56,7 @@
++         page.update()
++ 
++     def open_app():
++-        saved = page.client_storage.get("refresh_token")
++-        if saved:
++-            try:
++-                session = auth.resume(saved)
++-            except Exception:
++-                offline_view(page, start)
++-                return
++-            if session:
++-                login_lock.acquire(blocking=False)
++-                storage.set_token(session["token"])
++-                go_home(session)
++-                return
++-            page.client_storage.remove("refresh_token")
+++        # Always start at the login screen. The session lives only while the app is running.
++         show_login()
++ 
++     def start():
++diff -ruN /tmp/d12/tuition_app/screens/batch2.py /home/claude/work/d12/tuition_app/screens/batch2.py
++--- /tmp/d12/tuition_app/screens/batch2.py	2026-12-28 10:07:03.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/screens/batch2.py	2027-01-01 06:28:30.470990046 +0000
++@@ -8,7 +8,7 @@
++ from services.messages import friendly
++ from services import db, storage
++ from screens.theme import (empty_state, card, field, primary_button, section_title, avatar_widget,
++-                           TEXT, MUTED, RED, ACCENT, FIELD)
+++                           TEXT, MUTED, RED, ACCENT, FIELD, WARNING_BG, WARNING_TEXT)
++ 
++ DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
++ SUBJECT_CHOICES = ["Maths", "Physics", "Chemistry", "Biology", "Science", "English", "Other"]
++@@ -69,10 +69,10 @@
++     return ft.Container(
++         padding=10,
++         border_radius=10,
++-        bgcolor="#3a2a00",
+++        bgcolor=WARNING_BG,
++         content=ft.Row([
++-            ft.Icon(ft.Icons.WARNING_AMBER, color="#ffb300"),
++-            ft.Text(text, color="#ffe082", size=13, expand=True),
+++            ft.Icon(ft.Icons.WARNING_AMBER, color=WARNING_TEXT),
+++            ft.Text(text, color=WARNING_TEXT, size=13, expand=True),
++         ]),
++     )
++ 
++diff -ruN /tmp/d12/tuition_app/screens/intro.py /home/claude/work/d12/tuition_app/screens/intro.py
++--- /tmp/d12/tuition_app/screens/intro.py	2026-12-28 10:07:03.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/screens/intro.py	2027-01-01 14:14:16.386297114 +0000
++@@ -41,6 +41,10 @@
++     else:
++         info_text = ""
++ 
+++    # The user's photo slides up first, then the welcome text.
+++    from screens.theme import avatar_widget
+++    from screens.student import _avatar_url
+++    avatar_box = anim_box(avatar_widget(_avatar_url(session), 96), dy=0.5, opacity=0)
++     hello = anim_box(ft.Text("Welcome back", size=16, color=ACCENT), opacity=0)
++     name_box = anim_box(
++         ft.Text(session["name"], size=34, weight=ft.FontWeight.BOLD, color=TEXT,
++@@ -74,7 +78,7 @@
++     )
++ 
++     page.add(ft.Container(
++-        content=ft.Column([hello, name_box, info_box, today_box],
+++        content=ft.Column([avatar_box, hello, name_box, info_box, today_box],
++                           horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=10),
++         alignment=ft.alignment.center,
++         padding=ft.padding.only(top=30),
++@@ -82,6 +86,7 @@
++     page.update()
++ 
++     play(page, [
+++        (0.1, reveal(avatar_box, opacity=1.0)),
++         (0.3, reveal(name_box)),
++         (0.5, reveal(hello, opacity=1.0)),
++         (0.5, reveal(info_box, opacity=1.0)),
++diff -ruN /tmp/d12/tuition_app/screens/login.py /home/claude/work/d12/tuition_app/screens/login.py
++--- /tmp/d12/tuition_app/screens/login.py	2026-12-31 13:55:04.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/screens/login.py	2027-01-01 15:11:26.957895312 +0000
++@@ -7,24 +7,31 @@
++                            anim_box, reveal, play)
++ 
++ ROLE_BUTTONS = [
++-    ("TEACHER", "teacher", "#06a94d", "#14c25e"),
++-    ("STUDENT", "student", "#e8a80c", "#f2c12a"),
++-    ("DRIVER", "driver", "#e05a00", "#ff7a00"),
+++    ("Teacher", "teacher", ft.Icons.SCHOOL,
+++     "Upload PDFs and videos, create tests, post notices, mark attendance, manage fees and the timetable, and view student results."),
+++    ("Student", "student", ft.Icons.PERSON,
+++     "Read notices, open study PDFs and videos, take tests, and check your timetable, attendance, and fees."),
+++    ("Driver", "driver", ft.Icons.MONITOR_HEART,
+++     "Check that the database and file storage are connected, post driver notices, and view teachers and the timetable."),
++ ]
++ 
++ 
++-def _pill(label, start, end, on_click):
+++def _role_button(label, icon, description, on_click):
+++    """A full-width button: icon, label, a chevron, and a short line saying what the role does."""
++     return ft.Container(
++-        content=ft.Text(label, weight=ft.FontWeight.BOLD, color="white", size=15),
++-        alignment=ft.alignment.center,
++-        height=56,
++-        border_radius=28,
++-        gradient=ft.LinearGradient(
++-            begin=ft.alignment.center_left,
++-            end=ft.alignment.center_right,
++-            colors=[start, end],
++-        ),
++-        shadow=ft.BoxShadow(blur_radius=8, color="#66000000"),
+++        content=ft.Column(
+++            [ft.Row(
+++                [ft.Icon(icon, color=ft.Colors.ON_PRIMARY_CONTAINER, size=22),
+++                 ft.Text(label, weight=ft.FontWeight.W_600, size=16,
+++                         color=ft.Colors.ON_PRIMARY_CONTAINER, expand=True),
+++                 ft.Icon(ft.Icons.CHEVRON_RIGHT, color=ft.Colors.ON_PRIMARY_CONTAINER)],
+++                alignment=ft.MainAxisAlignment.START, spacing=14),
+++             ft.Text(description, size=12, color=ft.Colors.ON_PRIMARY_CONTAINER)],
+++            spacing=6, tight=True),
+++        padding=ft.padding.symmetric(horizontal=20, vertical=16),
+++        border_radius=12,
+++        bgcolor=ft.Colors.PRIMARY_CONTAINER,
+++        border=ft.border.all(1, ft.Colors.OUTLINE_VARIANT),
++         ink=True,
++         on_click=on_click,
++     )
++@@ -45,8 +52,8 @@
++     logo = ft.Column(
++         [
++             logo_image,
++-            ft.Text(info["app_name"], size=30, weight=ft.FontWeight.BOLD, color=TEXT),
++-            ft.Text("Choose how you want to log in", size=14, color=MUTED),
+++            ft.Text(info["app_name"], size=28, weight=ft.FontWeight.BOLD, color=TEXT),
+++            ft.Text("Sign in to continue", size=14, color=MUTED),
++         ],
++         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
++         spacing=6,
++@@ -54,9 +61,9 @@
++     logo_box = anim_box(logo, dy=0.9)   # starts low, slides up
++ 
++     buttons = [
++-        _pill(label, start, end,
++-              lambda e, lbl=label, role=role: open_form(page, lbl, role, on_success))
++-        for label, role, start, end in ROLE_BUTTONS
+++        _role_button(label, icon, desc,
+++                     lambda e, lbl=label, role=role: open_form(page, lbl, role, on_success))
+++        for label, role, icon, desc in ROLE_BUTTONS
++     ]
++     pill_boxes = [anim_box(b, dx=-1.5) for b in buttons]   # start off the left edge
++ 
++@@ -92,6 +99,9 @@
++     password = field("Password", password=True, can_reveal_password=True)
++     email.on_submit = lambda e: password.focus()
++     msg = ft.Text(color=RED)
+++    # Each part slides in from its own side, one after another.
+++    email_box = anim_box(email, dx=-0.15)
+++    password_box = anim_box(password, dx=0.15)
++ 
++     def do_login(e):
++         try:
++@@ -116,11 +126,12 @@
++             msg.value = "If this email exists, a reset link was sent."
++         page.update()
++ 
+++    login_box = anim_box(primary_button("Login", do_login), dy=0.15)
++     form = card(
++         ft.Text(label.title(), size=24, weight=ft.FontWeight.BOLD, color=TEXT),
++-        email,
++-        password,
++-        primary_button("Login", do_login),
+++        email_box,
+++        password_box,
+++        login_box,
++         link_button("Forgot password?", forgot),
++         link_button("New student? Create an account", lambda e: signup_view(page, on_success))
++             if expected_role == "student" else ft.Container(),
++@@ -129,12 +140,21 @@
++     )
++     page.add(ft.Row([ft.Container(content=form, expand=True)], alignment=ft.MainAxisAlignment.CENTER))
++     page.update()
+++    play(page, [(0.15, reveal(email_box)),
+++                (0.30, reveal(password_box)),
+++                (0.45, reveal(login_box))])
++ 
++ def signup_view(page, on_success):
++     page.clean()
++     page.bgcolor = current_bg()
++ 
++     name = field("Full name")
+++    institution = ft.Dropdown(
+++        label="I study at", hint_text="Choose one", border_radius=10,
+++        options=[ft.dropdown.Option(key="tuition", text="Tuition / coaching"),
+++                 ft.dropdown.Option(key="college", text="Not tuition student")],
+++    )
+++    class_f = field("Class or year (e.g. Class 10, or 2nd Year)")
++     email = field("Email (an address you can read)", keyboard_type=ft.KeyboardType.EMAIL)
++     password = field("Password (at least 8 characters)", password=True, can_reveal_password=True)
++     confirm = field("Type the password again", password=True, can_reveal_password=True)
++@@ -163,8 +183,13 @@
++             return show("The password must be at least 8 characters.")
++         if password.value != confirm.value:
++             return show("The two passwords do not match.")
+++        if not institution.value:
+++            return show("Choose whether you study at a tuition centre or a college.")
+++        if not (class_f.value or "").strip():
+++            return show("Type your class or year.")
++         try:
++-            auth.sign_up(email.value.strip(), password.value, name.value.strip())
+++            auth.sign_up(email.value.strip(), password.value, name.value.strip(),
+++                         institution.value, class_f.value.strip())
++         except Exception as ex:
++             return show(str(ex) if isinstance(ex, ValueError) else friendly(ex))
++         state["email"] = email.value.strip()
++@@ -187,10 +212,13 @@
++         except Exception as ex:
++             show(str(ex) if isinstance(ex, ValueError) else friendly(ex))
++ 
+++    boxes = [anim_box(c, dx=(-0.15 if i % 2 == 0 else 0.15))
+++             for i, c in enumerate([name, institution, class_f, email, password, confirm])]
+++    create_box = anim_box(primary_button("Create account", create), dy=0.15)
++     form = card(
++         ft.Text("Create a student account", size=22, weight=ft.FontWeight.BOLD, color=TEXT),
++-        name, email, password, confirm,
++-        primary_button("Create account", create),
+++        *boxes,
+++        create_box,
++         code_row,
++         msg,
++         link_button("Back to login", lambda e: login_view(page, on_success)),
++@@ -198,4 +226,6 @@
++     form_box = anim_box(form, dy=0.3)
++     page.add(ft.Row([ft.Container(content=form_box, expand=True)], alignment=ft.MainAxisAlignment.CENTER))
++     page.update()
++-    play(page, [(0.1, reveal(form_box))])
+++    steps = [(0.10 + 0.12 * i, reveal(b)) for i, b in enumerate(boxes)]
+++    steps.append((0.10 + 0.12 * len(boxes), reveal(create_box)))
+++    play(page, steps)
++diff -ruN /tmp/d12/tuition_app/screens/notices.py /home/claude/work/d12/tuition_app/screens/notices.py
++--- /tmp/d12/tuition_app/screens/notices.py	2026-12-28 10:07:03.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/screens/notices.py	2027-01-01 14:14:23.358128221 +0000
++@@ -11,16 +11,22 @@
++ 
++ def _load(token):
++     return db.select("notices",
++-                     "select=id,title,body,class_name,created_at&order=created_at.desc", token)
+++                     "select=id,title,body,class_name,audience,created_at&order=created_at.desc", token)
++ 
++ 
++-def notices_view(page, token, uid, can_post, rerender, class_name=None):
+++def notices_view(page, token, uid, can_post, rerender, class_name=None, institution=None):
++     controls = [ft.Text("Notices", size=18, weight=ft.FontWeight.BOLD, color=TEXT)]
++ 
++     if can_post:
++         title_f = field("Notice title")
++         text_f = field("Notice text", multiline=True, min_lines=2)
++         class_f = field("For class, e.g. Class 10 (empty = everyone)")
+++        audience_f = ft.Dropdown(
+++            label="Who should see it", value="all", border_radius=10,
+++            options=[ft.dropdown.Option(key="all", text="Everyone"),
+++                     ft.dropdown.Option(key="tuition", text="Tuition students only"),
+++                     ft.dropdown.Option(key="college", text="College students only")],
+++        )
++         status = ft.Text(color=MUTED)
++ 
++         def post(e):
++@@ -34,6 +40,7 @@
++                     "title": title_f.value.strip(),
++                     "body": (text_f.value or "").strip(),
++                     "class_name": (class_f.value or "").strip() or None,
+++                    "audience": audience_f.value or "all",
++                     "posted_by": uid,
++                 }, token)
++             except Exception as ex:
++@@ -46,7 +53,7 @@
++ 
++         controls.append(card(
++             section_title("Post a notice"),
++-            title_f, text_f, class_f, status,
+++            title_f, text_f, class_f, audience_f, status,
++             primary_button("Post notice", post, icon=ft.Icons.CAMPAIGN),
++         ))
++ 
++@@ -59,8 +66,13 @@
++         controls.append(ft.Text(f"Could not load notices: {friendly(ex)}", color=RED))
++         return controls
++ 
+++    def for_me(n):
+++        audience = n.get("audience") or "all"
+++        return audience == "all" or audience == institution
+++
++     visible = rows if can_post else [
++-        n for n in rows if not n.get("class_name") or n.get("class_name") == class_name
+++        n for n in rows
+++        if for_me(n) and (not n.get("class_name") or n.get("class_name") == class_name)
++     ]
++     if not visible:
++         controls.append(empty_state("No notices yet.", ft.Icons.CAMPAIGN))
++@@ -79,6 +91,9 @@
++         footer = [ft.Text((n.get("created_at") or "")[:10], size=11, color=MUTED)]
++         if n.get("class_name"):
++             footer.append(ft.Text(f"For: {n['class_name']}", size=11, color=ACCENT))
+++        if n.get("audience") in ("tuition", "college"):
+++            label = "Tuition only" if n["audience"] == "tuition" else "College only"
+++            footer.append(ft.Text(label, size=11, color=ACCENT))
++         if can_post:
++             footer.append(ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED,
++                                         tooltip="Delete notice", on_click=lambda e, nid=n["id"]: confirm(page, "Delete this notice?", "Students will no longer see it.", lambda: delete(e, nid))))
++diff -ruN /tmp/d12/tuition_app/screens/student.py /home/claude/work/d12/tuition_app/screens/student.py
++--- /tmp/d12/tuition_app/screens/student.py	2027-01-01 05:45:28.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/screens/student.py	2027-01-01 14:54:28.103213863 +0000
++@@ -57,6 +57,9 @@
++     body = card_grid()
++     nav_holder = ft.Container()
++     header_holder = ft.Container()
+++    # Only tuition students get the Fees section.
+++    sections = [s for s in STUDENT_SECTIONS
+++                if not (s[0] == "Fees" and session.get("institution") != "tuition")]
++ 
++     # ---------- Account fields ----------
++     name_f = field("Your name", value=session["name"])
++@@ -128,7 +131,7 @@
++         for p in shown:
++             pdf_list.controls.append(primary_button(
++                 p["title"], lambda e, i=p["id"], k=p["b2_key"]: open_pdf(i, k),
++-                icon=ft.Icons.PICTURE_AS_PDF, color="#e05a00"))
+++                icon=ft.Icons.PICTURE_AS_PDF))
++ 
++     def load_pdfs():
++         try:
++@@ -367,7 +370,7 @@
++     # ---------- Section switching ----------
++     builders = {
++         "Notices": lambda: notices_view(page, token, session["uid"], False, show,
++-                                        session.get("class_name")),
+++                                        session.get("class_name"), session.get("institution")),
++         "PDFs": pdfs_view,
++         "Tests": lambda: test_sets.student_tests(page, token, session, show),
++         "Timetable": lambda: batch2.timetable(page, token, False, show),
++@@ -385,7 +388,7 @@
++             return
++         msg.value = ""
++         body.controls = [ft.ProgressRing(color=ACCENT)]
++-        nav_holder.content = section_nav(STUDENT_SECTIONS, show, selected=name)
+++        nav_holder.content = section_nav(sections, show, selected=name)
++         db.failed = False
++         page.update()
++         try:
++@@ -406,4 +409,4 @@
++     refresh_header()
++     page.add(header_holder, nav_holder, body)
++     saved_tab = page.client_storage.get("student_tab")
++-    show(saved_tab if saved_tab in [n for n, _ in STUDENT_SECTIONS] else "Notices")
++\ No newline at end of file
+++    show(saved_tab if saved_tab in [n for n, _ in sections] else "Notices")
++\ No newline at end of file
++diff -ruN /tmp/d12/tuition_app/screens/teacher.py /home/claude/work/d12/tuition_app/screens/teacher.py
++--- /tmp/d12/tuition_app/screens/teacher.py	2027-01-01 05:45:28.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/screens/teacher.py	2027-01-01 14:39:01.424297479 +0000
++@@ -472,13 +472,32 @@
++ 
++ 
++     # ---------- Students ----------
+++    def set_access(uid, disabled):
+++        from screens.theme import confirm, toast
+++        def do_it():
+++            try:
+++                db.update("profiles", f"id=eq.{uid}", {"disabled": disabled}, token)
+++                toast(page, "Access removed." if disabled else "Access restored.", ok=True)
+++            except Exception as ex:
+++                traceback.print_exc()
+++                toast(page, f"Could not change access: {friendly(ex)}", ok=False)
+++            refresh_students()
+++            page.update()
+++        if disabled:
+++            confirm(page, "Remove this student's access?",
+++                    "They will not be able to sign in until you restore it.", do_it,
+++                    yes_text="Remove")
+++        else:
+++            do_it()
+++
++     def refresh_students(e=None):
++         try:
++             names, roles = _names(token)
++             downloads = db.select("downloads", "select=pdf_id,user_id", token)
++             scores = db.select("scores", "select=user_id,score,total,taken_at&order=taken_at.desc", token)
++-            logins = {p["id"]: p.get("last_login")
++-                      for p in db.select("profiles", "select=id,last_login", token)}
+++            profiles_by_id = {p["id"]: p for p in
+++                              db.select("profiles", "select=id,last_login,institution,class_name,disabled", token)}
+++            logins = {pid: p.get("last_login") for pid, p in profiles_by_id.items()}
++         except Exception as ex:
++             traceback.print_exc()
++             students_count.value = ""
++@@ -493,12 +512,21 @@
++             items.append(empty_state("No students yet.", ft.Icons.PEOPLE))
++         for uid in students:
++             pdf_count = len({d["pdf_id"] for d in downloads if d["user_id"] == uid})
+++            prof = profiles_by_id.get(uid, {})
++             mine = [s for s in scores if s["user_id"] == uid]
++             last = (f"Last test: {mine[0]['score']} / {mine[0]['total']}" if mine else "No test yet")
+++            where = {"tuition": "Tuition", "college": "College"}.get(prof.get("institution"), "Not set")
++             items.append(_row(ft.Icons.PERSON, ACCENT, names.get(uid, "Unnamed"),
+++                              f"{where} · {prof.get('class_name') or 'No class'}",
++                               f"{pdf_count} PDF(s) downloaded",
++                               f"{len(mine)} test(s) done. {last}",
++                               f"Last login: {_when(logins.get(uid)) or 'never'}"))
+++            if prof.get("disabled"):
+++                items.append(ft.Text("Access is OFF. This student cannot sign in.", color=RED, size=12))
+++            items.append(primary_button(
+++                "Restore access" if prof.get("disabled") else "Remove access",
+++                lambda e, u=uid, off=not prof.get("disabled"): set_access(u, off),
+++                icon=ft.Icons.PERSON_ADD if prof.get("disabled") else ft.Icons.PERSON_REMOVE))
++         students_list.controls = items
++ 
++     def students_view():
++diff -ruN /tmp/d12/tuition_app/screens/test_sets.py /home/claude/work/d12/tuition_app/screens/test_sets.py
++--- /tmp/d12/tuition_app/screens/test_sets.py	2026-12-28 10:04:10.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/screens/test_sets.py	2027-01-01 06:28:23.471236672 +0000
++@@ -8,7 +8,7 @@
++ import flet as ft
++ from services.messages import friendly
++ 
++-from screens.theme import ACCENT, RED, primary_button, _once, toast, confirm, loading
+++from screens.theme import ACCENT, RED, BG, CARD, FIELD, TEXT, MUTED, BORDER, primary_button, _once, toast, confirm, loading
++ from services import api, db
++ 
++ LETTERS = ["a", "b", "c", "d"]
++@@ -30,13 +30,13 @@
++ }
++ 
++ 
++-# ---- Google Forms look: light page, white question cards, dark text, purple accents ----
++-GF_PAGE = "#f0ebf8"
++-GF_CARD = "#ffffff"
++-GF_TEXT = "#202124"
++-GF_MUTED = "#5f6368"
++-GF_LINE = "#dadce0"
++-GF_PURPLE = "#673ab7"
+++# ---- Question-paper look, built from the app's theme colours so it matches light and dark mode ----
+++GF_PAGE = FIELD
+++GF_CARD = CARD
+++GF_TEXT = TEXT
+++GF_MUTED = MUTED
+++GF_LINE = BORDER
+++GF_PURPLE = ACCENT
++ 
++ 
++ def gf_root():
++@@ -47,13 +47,13 @@
++ 
++ 
++ def gf_card(*controls):
++-    """White question card with a purple left edge, like Google Forms."""
+++    """Question card with an accent edge on the left."""
++     return ft.Container(
++         content=ft.Column(list(controls), spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
++         bgcolor=GF_CARD, border_radius=8,
++         border=ft.border.only(left=ft.BorderSide(6, GF_PURPLE)),
++         padding=ft.padding.only(left=22, right=18, top=18, bottom=18),
++-        shadow=ft.BoxShadow(blur_radius=3, color="#1f000000", offset=ft.Offset(0, 1)),
+++        shadow=ft.BoxShadow(blur_radius=3, color="#14000000", offset=ft.Offset(0, 1)),
++     )
++ 
++ def gf_title(text):
++diff -ruN /tmp/d12/tuition_app/screens/theme.py /home/claude/work/d12/tuition_app/screens/theme.py
++--- /tmp/d12/tuition_app/screens/theme.py	2027-01-01 05:45:28.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/screens/theme.py	2027-01-01 14:19:49.050058996 +0000
++@@ -8,6 +8,7 @@
++ import threading as _threading
++ import time as _time
++ import flet as ft
+++from urllib.parse import quote
++ from config import APP_VERSION, APP_BUILD, YOUTUBE_CHANNEL_URL
++ from services.version import check_for_update
++ 
++@@ -19,19 +20,19 @@
++ MUTED = ft.Colors.ON_SURFACE_VARIANT
++ BORDER = ft.Colors.OUTLINE_VARIANT
++ RED = ft.Colors.ERROR
+++SUCCESS = "#15803d"
+++WARNING_BG = "#fef3c7"
+++WARNING_TEXT = "#92400e"
+++
+++# Brand colours used for the header and the app's seed colour.
+++BRAND = "#1e3a8a"        # deep navy blue
+++BRAND_DARK = "#172554"   # darker navy for the header gradient
+++HEADER_TEXT = "#ffffff"
+++HEADER_SUBTEXT = "#bfdbfe"
++ 
++ 
++-# One colour per hour: cool nights, warm mornings, fresh midday, sunset evenings.
++-HOUR_COLORS = [
++-    "#312e81", "#3730a3", "#4338ca", "#4c1d95", "#7e22ce", "#be185d",   # 0-5
++-    "#c2410c", "#ea580c", "#d97706", "#b45309", "#a16207", "#4d7c0f",   # 6-11
++-    "#15803d", "#047857", "#0f766e", "#0e7490", "#0369a1", "#c2410c",   # 12-17
++-    "#dc2626", "#be123c", "#9d174d", "#6d28d9", "#1d4ed8", "#1e40af",   # 18-23
++-]
++-
++-
++-def hour_color():
++-    return HOUR_COLORS[datetime.datetime.now().hour]
+++def brand_color():
+++    return BRAND
++ 
++ 
++ def current_bg():
++@@ -49,13 +50,13 @@
++     if url:
++         content = ft.Image(src=url, width=size, height=size, fit=ft.ImageFit.COVER)
++     else:
++-        content = ft.Icon(ft.Icons.PERSON, color="white", size=size * 0.6)
+++        content = ft.Icon(ft.Icons.PERSON, color=HEADER_TEXT, size=size * 0.6)
++     return ft.Container(
++         content=content,
++         width=size,
++         height=size,
++         border_radius=size / 2,
++-        bgcolor="#1e40af",
+++        bgcolor=BRAND,
++         alignment=ft.alignment.center,
++         clip_behavior=ft.ClipBehavior.HARD_EDGE,
++     )
++@@ -65,10 +66,10 @@
++     """Top bar with the user's photo, name, and logout."""
++     right = []
++     if on_logout:
++-        right.append(ft.IconButton(icon=ft.Icons.LOGOUT, icon_color="white",
+++        right.append(ft.IconButton(icon=ft.Icons.LOGOUT, icon_color=HEADER_TEXT,
++                                    tooltip="Logout", on_click=on_logout))
++ 
++-    right.insert(0, ft.IconButton(icon=ft.Icons.SETTINGS, icon_color="white", tooltip="App info and settings",
+++    right.insert(0, ft.IconButton(icon=ft.Icons.SETTINGS, icon_color=HEADER_TEXT, tooltip="App info and settings",
++                                   on_click=lambda e: app_info(e.page, subtitle)))
++ 
++     if HAS_BANNER:
++@@ -77,7 +78,7 @@
++         background = {"gradient": ft.LinearGradient(
++             begin=ft.alignment.center_left,
++             end=ft.alignment.center_right,
++-            colors=[hour_color(), "#1e1b4b"],
+++            colors=[BRAND, BRAND_DARK],
++         )}
++ 
++     return ft.Container(
++@@ -86,8 +87,8 @@
++                 ft.Row([
++                     avatar_widget(avatar_url, 40),
++                     ft.Column([
++-                        ft.Text(title, size=17, weight=ft.FontWeight.BOLD, color="white"),
++-                        ft.Text(subtitle, size=12, color="#dbeafe"),
+++                        ft.Text(title, size=17, weight=ft.FontWeight.W_600, color=HEADER_TEXT),
+++                        ft.Text(subtitle, size=12, color=HEADER_SUBTEXT),
++                     ], spacing=0),
++                 ]),
++                 ft.Row(right),
++@@ -96,7 +97,7 @@
++         ),
++         padding=ft.padding.symmetric(horizontal=16, vertical=14),
++         border_radius=14,
++-        shadow=ft.BoxShadow(blur_radius=10, color="#55000000"),
+++        shadow=ft.BoxShadow(blur_radius=12, color="#33000000", offset=ft.Offset(0, 2)),
++         **background,
++     )
++ 
++@@ -106,11 +107,11 @@
++     return ft.Container(
++         content=ft.Column(list(controls), spacing=10,
++                           horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
++-        padding=16,
+++        padding=18,
++         bgcolor=CARD,
++-        border_radius=14,
+++        border_radius=12,
++         border=ft.border.all(1, BORDER),
++-        shadow=ft.BoxShadow(blur_radius=8, color="#26000000", offset=ft.Offset(0, 2)),
+++        shadow=ft.BoxShadow(blur_radius=4, color="#0f000000", offset=ft.Offset(0, 1)),
++     )
++ 
++ 
++@@ -177,9 +178,9 @@
++         bgcolor=color,
++         color=ft.Colors.ON_PRIMARY,
++         elevation=0,
++-        height=48,
++-        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),
++-                             padding=ft.padding.symmetric(horizontal=20, vertical=12)),
+++        height=44,
+++        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10),
+++                             padding=ft.padding.symmetric(horizontal=18, vertical=10)),
++     )
++ 
++ 
++@@ -291,15 +292,25 @@
++         page.client_storage.set("theme", mode)
++     else:
++         mode = page.client_storage.get("theme") or "light"
++-    page.theme = ft.Theme(color_scheme_seed=hour_color())
++-    page.dark_theme = ft.Theme(color_scheme_seed=hour_color())
+++    page.theme = ft.Theme(color_scheme_seed=BRAND)
+++    page.dark_theme = ft.Theme(color_scheme_seed=BRAND)
++     page.theme_mode = ft.ThemeMode.DARK if mode == "dark" else ft.ThemeMode.LIGHT
++     page.bgcolor = BG
++ 
++ 
+++SUPPORT_EMAIL = "aradhyshuklapro@gmail.com"
+++SUPPORT_PHONE = "9826259920"
+++SUPPORT_DIAL = "+91" + SUPPORT_PHONE
+++
+++
++ def app_info(page, role):
++     note = ft.Text("", color=MUTED)
++ 
+++    def details_text():
+++        return (f"App version: {APP_VERSION} (build {APP_BUILD})\n"
+++                f"Role: {role}\n"
+++                f"Device: {page.platform}")
+++
++     def toggle(e):
++         apply_theme(page, "dark" if e.control.value else "light")
++         page.update()
++@@ -316,17 +327,28 @@
++         page.update()
++ 
++     def copy(e):
++-        page.set_clipboard(f"App {APP_VERSION} (build {APP_BUILD}), {role}")
++-        note.value = "Copied. Send it to your institute with a description of the problem."
+++        page.set_clipboard(details_text())
+++        note.value = "Copied. Paste it into your message along with what went wrong."
++         page.update()
++ 
+++    def email_bug(e):
+++        subject = f"Bug report: D2 Learning Hub {APP_VERSION}"
+++        body = (f"What happened:\n\n\nWhat you expected:\n\n\n"
+++                f"---\n{details_text()}")
+++        page.launch_url(f"mailto:{SUPPORT_EMAIL}?subject={quote(subject)}&body={quote(body)}")
+++
++     dlg = ft.AlertDialog(
++         title=ft.Text("App info and support"),
++         content=ft.Column([
++             ft.Text(f"Version {APP_VERSION} (build {APP_BUILD})"),
++             ft.Switch(label="Dark mode", value=page.theme_mode == ft.ThemeMode.DARK, on_change=toggle),
++             ft.OutlinedButton("Check for updates", on_click=check),
++-            ft.OutlinedButton("Report an issue: copy app details", on_click=copy),
+++            ft.Text("Found a problem?", weight=ft.FontWeight.BOLD),
+++            ft.Text("Tap Email bug report and describe what happened. Or call us.", size=13, color=MUTED),
+++            ft.FilledButton("Email bug report", icon=ft.Icons.MAIL, on_click=email_bug),
+++            ft.OutlinedButton(f"Call {SUPPORT_PHONE}", icon=ft.Icons.CALL,
+++                              on_click=lambda e: page.launch_url(f"tel:{SUPPORT_DIAL}")),
+++            ft.OutlinedButton("Copy app details", icon=ft.Icons.COPY, on_click=copy),
++             ft.Text("Privacy and AI grading", weight=ft.FontWeight.BOLD),
++             ft.Text("Records are kept on the institute's server with access by role. Short answers may be "
++                     "checked by Google's Gemini AI, and Google may use and review what is sent. A teacher can "
++@@ -358,7 +380,7 @@
++     """Short message at the bottom of the screen: green for success, red for a problem."""
++     page.snack_bar = ft.SnackBar(
++         content=ft.Text(text, color="#ffffff"),
++-        bgcolor="#1b5e20" if ok else "#b71c1c",
+++        bgcolor=SUCCESS if ok else "#b91c1c",
++         duration=3000,
++     )
++     page.snack_bar.open = True
++@@ -380,7 +402,7 @@
++         content=ft.Text(message),
++         actions=[
++             ft.TextButton("Cancel", on_click=lambda e: close()),
++-            ft.ElevatedButton(yes_text, on_click=yes, bgcolor="#b71c1c", color="#ffffff"),
+++            ft.ElevatedButton(yes_text, on_click=yes, bgcolor="#b91c1c", color="#ffffff", elevation=0),
++         ],
++     )
++     page.open(dlg)
++diff -ruN /tmp/d12/tuition_app/services/auth.py /home/claude/work/d12/tuition_app/services/auth.py
++--- /tmp/d12/tuition_app/services/auth.py	2026-12-31 13:55:04.000000000 +0000
+++++ /home/claude/work/d12/tuition_app/services/auth.py	2027-01-01 14:14:06.730527760 +0000
++@@ -70,7 +70,7 @@
++ 
++ def _load_profile(token, uid):
++     r = requests.get(
++-        f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,full_name,avatar_key,class_name",
+++        f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,full_name,avatar_key,class_name,institution,disabled",
++         headers=auth_headers(token),
++         timeout=15,
++     )
++@@ -79,6 +79,8 @@
++     rows = r.json()
++     if not rows:
++         raise ValueError("No profile found. Ask your teacher to set up your account.")
+++    if rows[0].get("disabled"):
+++        raise ValueError("This account has been removed. Please contact your teacher.")
++     return {
++         "token": token,
++         "uid": uid,
++@@ -86,6 +88,7 @@
++         "name": rows[0].get("full_name") or uid,
++         "avatar_key": rows[0].get("avatar_key"),
++         "class_name": rows[0].get("class_name"),
+++        "institution": rows[0].get("institution"),
++     }
++ 
++ 
++@@ -176,13 +179,17 @@
++         return "Something went wrong. Please try again."
++ 
++ 
++-def sign_up(email, password, full_name):
+++def sign_up(email, password, full_name, institution=None, class_name=None):
++     """Creates a student account. Supabase emails a 6-digit code that must be entered before login works."""
+++    data = {"full_name": full_name, "self_signup": "true"}
+++    if institution:
+++        data["institution"] = institution      # 'tuition' or 'college'
+++    if class_name:
+++        data["class_name"] = class_name
++     r = requests.post(
++         f"{SUPABASE_URL}/auth/v1/signup",
++         headers=auth_headers(),
++-        json={"email": email, "password": password,
++-              "data": {"full_name": full_name, "self_signup": "true"}},
+++        json={"email": email, "password": password, "data": data},
++         timeout=15,
++     )
++     if r.status_code not in (200, 201):
+diff -ruN /tmp/d12/supabase/RUN_THIS.sql /home/claude/work/d12/supabase/RUN_THIS.sql
+--- /tmp/d12/supabase/RUN_THIS.sql	1970-01-01 00:00:00.000000000 +0000
++++ /home/claude/work/d12/supabase/RUN_THIS.sql	2027-01-01 14:53:20.169364590 +0000
+@@ -0,0 +1,107 @@
++-- =====================================================================
++-- D2 Learning Hub: RUN THIS ONE FILE in Supabase (SQL Editor -> New query -> Run).
++-- It replaces all older migration files. Safe to run more than once.
++-- Assumes the earlier setup (tables, is_teacher(), is_driver()) already exists.
++-- =====================================================================
++begin;
++
++-- ---------- 1. Columns ----------
++alter table profiles add column if not exists institution text
++  check (institution in ('tuition', 'college'));
++alter table profiles add column if not exists disabled boolean not null default false;
++
++alter table notices add column if not exists audience text not null default 'all'
++  check (audience in ('all', 'tuition', 'college'));
++
++-- ---------- 2. Student self sign-up ----------
++-- Stores institution and class from the sign-up form. Only accepted values are saved.
++create or replace function public.handle_new_user() returns trigger
++language plpgsql security definer set search_path = public as $$
++declare
++  inst text := lower(coalesce(new.raw_user_meta_data->>'institution', ''));
++begin
++  if coalesce(new.raw_user_meta_data->>'self_signup', '') <> 'true' then
++    return new;
++  end if;
++  insert into public.profiles (id, role, full_name, institution, class_name)
++  values (
++    new.id,
++    'student',
++    coalesce(nullif(trim(new.raw_user_meta_data->>'full_name'), ''), 'Student'),
++    case when inst in ('tuition', 'college') then inst else null end,
++    nullif(trim(new.raw_user_meta_data->>'class_name'), '')
++  )
++  on conflict (id) do nothing;
++  return new;
++end $$;
++
++drop trigger if exists on_auth_user_created on auth.users;
++create trigger on_auth_user_created
++  after insert on auth.users
++  for each row execute function public.handle_new_user();
++
++-- ---------- 3. Teachers can remove / restore student access ----------
++drop policy if exists "teachers update students" on profiles;
++create policy "teachers update students" on profiles for update to authenticated
++  using (public.is_teacher() and role = 'student')
++  with check (role = 'student');
++
++-- ---------- 4. Notices: shown by audience and class ----------
++drop policy if exists "read notices" on notices;
++create policy "read notices" on notices for select to authenticated using (
++  public.is_teacher() or public.is_driver()
++  or (
++    (class_name is null or class_name = (select p.class_name from profiles p where p.id = auth.uid()))
++    and (audience = 'all' or audience = (select p.institution from profiles p where p.id = auth.uid()))
++  )
++);
++
++-- ---------- 5. FEES: teachers and TUITION students only ----------
++-- Remove every existing policy on fees first, so no old policy can still let college students in.
++do $$
++declare p record;
++begin
++  for p in select policyname from pg_policies where schemaname = 'public' and tablename = 'fees' loop
++    execute format('drop policy %I on public.fees', p.policyname);
++  end loop;
++end $$;
++
++alter table fees enable row level security;
++
++create policy "teachers manage fees" on fees for all to authenticated
++  using (public.is_teacher())
++  with check (public.is_teacher());
++
++-- Only TUITION students can read their own fees. College students and students with no type cannot.
++create policy "tuition students read own fees" on fees for select to authenticated
++  using (
++    student_id = auth.uid()
++    and exists (
++      select 1 from profiles p
++      where p.id = auth.uid() and p.institution = 'tuition' and not p.disabled
++    )
++  );
++
++-- ---------- 6. Students cannot change their own role, institution, class or access ----------
++-- Without this, a college student could edit their own profile to become "tuition" and see Fees.
++create or replace function public.protect_profile_fields() returns trigger
++language plpgsql security definer set search_path = public as $$
++begin
++  -- No logged-in user (SQL Editor / server) or a teacher may change these fields.
++  if auth.uid() is null or auth.role() = 'service_role' or public.is_teacher() then
++    return new;
++  end if;
++  if new.role is distinct from old.role
++     or new.institution is distinct from old.institution
++     or new.disabled is distinct from old.disabled
++     or new.class_name is distinct from old.class_name then
++    raise exception 'You are not allowed to change this field';
++  end if;
++  return new;
++end $$;
++
++drop trigger if exists protect_profile_fields on profiles;
++create trigger protect_profile_fields before update on profiles
++  for each row execute function public.protect_profile_fields();
++
++commit;
+diff -ruN /tmp/d12/supabase/migrations/20261226000000_security_fix.sql /home/claude/work/d12/supabase/migrations/20261226000000_security_fix.sql
+--- /tmp/d12/supabase/migrations/20261226000000_security_fix.sql	2026-12-26 10:10:23.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20261226000000_security_fix.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,163 +0,0 @@
+-begin;
+-
+--- 1. Separate role checks
+-create or replace function public.is_teacher() returns boolean
+-language sql stable security definer set search_path = public as $$
+-  select exists (select 1 from profiles where id = auth.uid() and role = 'teacher')
+-$$;
+-
+-create or replace function public.is_driver() returns boolean
+-language sql stable security definer set search_path = public as $$
+-  select exists (select 1 from profiles where id = auth.uid() and role = 'driver')
+-$$;
+-
+--- 2. Profiles
+-drop policy if exists "read own profile" on profiles;
+-drop policy if exists "staff read all profiles" on profiles;
+-create policy "read profiles" on profiles for select to authenticated
+-  using (id = auth.uid() or role = 'teacher' or public.is_teacher());
+-
+--- 3. PDFs and videos: clients may only read. Writes go through the api function.
+-drop policy if exists "teachers add pdfs" on pdfs;
+-drop policy if exists "staff delete pdfs" on pdfs;
+-revoke insert, update, delete on pdfs from authenticated;
+-
+-drop policy if exists "staff manage videos" on videos;
+-revoke insert, update, delete on videos from authenticated;
+-
+--- 4. Questions and answers
+-drop policy if exists "teachers add questions" on questions;
+-revoke insert, update, delete on questions from authenticated;
+-
+-create table if not exists question_answers (
+-  question_id bigint primary key references questions(id) on delete cascade,
+-  answer text,
+-  answer_text text
+-);
+-alter table question_answers enable row level security;
+-revoke all on question_answers from anon, authenticated;
+-
+-insert into question_answers (question_id, answer, answer_text)
+-  select id, answer, answer_text from questions
+-  on conflict (question_id) do nothing;
+-
+-alter table questions drop column if exists answer;
+-alter table questions drop column if exists answer_text;
+-
+--- 5. Scores
+-alter table scores add column if not exists attempt_id uuid unique;
+-alter table scores drop constraint if exists scores_range;
+-alter table scores add constraint scores_range
+-  check (total > 0 and score >= 0 and score <= total) not valid;
+-
+-drop policy if exists "insert own scores" on scores;
+-drop policy if exists "staff read all scores" on scores;
+-revoke insert, update, delete on scores from authenticated;
+-create policy "teachers read all scores" on scores for select to authenticated
+-  using (public.is_teacher());
+-
+--- 6. Downloads
+-drop policy if exists "students log own downloads" on downloads;
+-drop policy if exists "staff read downloads" on downloads;
+-revoke insert on downloads from authenticated;
+-create policy "teachers read downloads" on downloads for select to authenticated
+-  using (public.is_teacher());
+-
+--- 7. Notices
+-alter table notices add column if not exists source_role text not null default 'teacher'
+-  check (source_role in ('teacher', 'driver'));
+-
+-create or replace function public.stamp_notice() returns trigger
+-language plpgsql security definer set search_path = public as $$
+-declare r text;
+-begin
+-  select role into r from profiles where id = auth.uid();
+-  if r is null or r not in ('teacher', 'driver') then
+-    raise exception 'Only staff can post notices';
+-  end if;
+-  new.source_role := r;
+-  new.posted_by := auth.uid();
+-  return new;
+-end $$;
+-
+-drop trigger if exists notices_stamp on notices;
+-create trigger notices_stamp before insert on notices
+-  for each row execute function public.stamp_notice();
+-
+-drop policy if exists "everyone reads notices" on notices;
+-drop policy if exists "staff post notices" on notices;
+-drop policy if exists "staff delete notices" on notices;
+-revoke update on notices from authenticated;
+-
+-create policy "read notices" on notices for select to authenticated using (
+-  class_name is null or public.is_teacher() or public.is_driver()
+-  or class_name = (select p.class_name from profiles p where p.id = auth.uid()));
+-create policy "staff post notices" on notices for insert to authenticated
+-  with check (public.is_teacher() or public.is_driver());
+-create policy "delete notices" on notices for delete to authenticated using (
+-  public.is_teacher()
+-  or (public.is_driver() and source_role = 'driver' and posted_by = auth.uid()));
+-
+--- 8. Fees
+-alter table fees drop constraint if exists fees_amount_positive;
+-alter table fees add constraint fees_amount_positive check (amount > 0) not valid;
+-alter table fees drop constraint if exists fees_month_format;
+-alter table fees add constraint fees_month_format
+-  check (month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$') not valid;
+-
+-drop policy if exists "staff manage fees" on fees;
+-create policy "teachers manage fees" on fees for all to authenticated
+-  using (public.is_teacher()) with check (public.is_teacher());
+-
+--- 9. Timetable (the app uses table "subjects")
+-create table if not exists subjects (
+-  id bigint generated always as identity primary key,
+-  subject text not null,
+-  class_name text not null,
+-  day text,
+-  start_time text not null,
+-  teacher_name text,
+-  teacher_id uuid references auth.users on delete set null
+-);
+-alter table subjects add column if not exists teacher_id uuid references auth.users on delete set null;
+-alter table subjects drop constraint if exists subjects_day_valid;
+-alter table subjects add constraint subjects_day_valid check (day is null or day in
+-  ('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')) not valid;
+-alter table subjects drop constraint if exists subjects_start_time_format;
+-alter table subjects add constraint subjects_start_time_format
+-  check (start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$') not valid;
+-
+-alter table subjects enable row level security;
+-grant select, insert, update, delete on subjects to authenticated;
+-drop policy if exists "everyone reads subjects" on subjects;
+-drop policy if exists "teachers manage subjects" on subjects;
+-create policy "everyone reads subjects" on subjects for select to authenticated using (true);
+-create policy "teachers manage subjects" on subjects for all to authenticated
+-  using (public.is_teacher()) with check (public.is_teacher());
+-
+--- 10. Attendance
+-drop policy if exists "staff manage attendance" on attendance;
+-create policy "teachers manage attendance" on attendance for all to authenticated
+-  using (public.is_teacher()) with check (public.is_teacher());
+-
+--- 11. Old timetable table is no longer used
+-drop policy if exists "staff manage timetable" on timetable;
+-
+--- 12. App versions (update prompt)
+-create table if not exists app_versions (
+-  platform text primary key default 'android',
+-  latest_build int not null,
+-  min_build int not null default 1,
+-  latest_version text not null,
+-  download_url text not null,
+-  message text
+-);
+-alter table app_versions enable row level security;
+-grant select on app_versions to anon, authenticated;
+-drop policy if exists "anyone reads versions" on app_versions;
+-create policy "anyone reads versions" on app_versions for select to anon, authenticated using (true);
+-
+--- 13. Remove the old catch-all role check
+-drop function if exists public.is_staff();
+-
+-commit;
+diff -ruN /tmp/d12/supabase/migrations/20261226000100_videos_and_timetable_fix.sql /home/claude/work/d12/supabase/migrations/20261226000100_videos_and_timetable_fix.sql
+--- /tmp/d12/supabase/migrations/20261226000100_videos_and_timetable_fix.sql	2026-12-26 10:10:23.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20261226000100_videos_and_timetable_fix.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,18 +0,0 @@
+--- Run AFTER 20261226000000_security_fix.sql.
+--- The app stores videos in column b2_key. The original SQL file had "url" instead.
+-begin;
+-
+-alter table videos add column if not exists b2_key text;
+-alter table videos add column if not exists subject text;
+-do $$
+-begin
+-  if exists (select 1 from information_schema.columns
+-             where table_name = 'videos' and column_name = 'url') then
+-    alter table videos alter column url drop not null;
+-  end if;
+-end $$;
+-
+--- Videos that were saved with a key in "url" get it copied to b2_key.
+-update videos set b2_key = url where b2_key is null and url like 'videos/%';
+-
+-commit;
+diff -ruN /tmp/d12/supabase/migrations/20261227000000_ai_grading.sql /home/claude/work/d12/supabase/migrations/20261227000000_ai_grading.sql
+--- /tmp/d12/supabase/migrations/20261227000000_ai_grading.sql	2026-12-26 13:35:17.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20261227000000_ai_grading.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,19 +0,0 @@
+-create table if not exists attempt_answers (
+-  id bigint generated always as identity primary key,
+-  attempt_id uuid not null,
+-  user_id uuid not null references auth.users(id) on delete cascade,
+-  question_type text not null,
+-  question text not null,
+-  given text not null,
+-  expected text not null,
+-  ai_ok boolean,
+-  ai_reason text,
+-  teacher_ok boolean,
+-  created_at timestamptz not null default now()
+-);
+-alter table attempt_answers enable row level security;
+-revoke all on attempt_answers from anon, authenticated;
+-grant select on attempt_answers to authenticated;
+-create policy "read attempt answers" on attempt_answers for select to authenticated
+-  using (user_id = auth.uid() or public.is_teacher());
+-grant select, insert, update, delete on attempt_answers to service_role;
+diff -ruN /tmp/d12/supabase/migrations/20261228000000_retakes.sql /home/claude/work/d12/supabase/migrations/20261228000000_retakes.sql
+--- /tmp/d12/supabase/migrations/20261228000000_retakes.sql	2026-12-26 13:40:25.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20261228000000_retakes.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,3 +0,0 @@
+-alter table attempt_answers add column if not exists question_id bigint;
+-create unique index if not exists attempt_answers_once on attempt_answers (user_id, question_id);
+-grant select, insert, update, delete on attempt_answers, question_answers, questions to service_role;
+diff -ruN /tmp/d12/supabase/migrations/20261229000000_test_builder_and_cheating.sql /home/claude/work/d12/supabase/migrations/20261229000000_test_builder_and_cheating.sql
+--- /tmp/d12/supabase/migrations/20261229000000_test_builder_and_cheating.sql	2026-12-27 06:33:21.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20261229000000_test_builder_and_cheating.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,88 +0,0 @@
+--- Test builder + cheating section. Run AFTER the 20261228 retakes migration.
+-begin;
+-
+--- 1. Test sets: one row per test the teacher creates
+-create table if not exists test_sets (
+-  id bigint generated always as identity primary key,
+-  title text not null check (char_length(title) between 1 and 150),
+-  subject text,
+-  class_name text,
+-  total_marks int not null check (total_marks > 0),
+-  time_limit_minutes int not null check (time_limit_minutes between 1 and 300),
+-  published boolean not null default false,
+-  created_by uuid references auth.users on delete set null,
+-  created_at timestamptz not null default now(),
+-  -- Cheating section (set by the teacher for each test)
+-  cheating_check_enabled boolean not null default true,
+-  flag_after_exits int not null default 1 check (flag_after_exits >= 1),
+-  auto_submit_after_exits int not null default 2 check (auto_submit_after_exits >= 1),
+-  check (auto_submit_after_exits >= flag_after_exits)
+-);
+-
+--- 2. Questions shown to students (no answers in this table)
+-create table if not exists test_questions (
+-  id bigint generated always as identity primary key,
+-  test_id bigint not null references test_sets(id) on delete cascade,
+-  position int not null default 0,
+-  question_type text not null
+-    check (question_type in ('mcq', 'fill_blank', 'short', 'match', 'true_false')),
+-  prompt text not null check (char_length(prompt) between 1 and 1000),
+-  options jsonb,
+-  marks int not null check (marks > 0),
+-  shuffle_options boolean not null default true
+-);
+-
+--- 3. Answer key: only the server can read this
+-create table if not exists test_question_keys (
+-  question_id bigint primary key references test_questions(id) on delete cascade,
+-  answer jsonb,
+-  accepted_answers text[],
+-  marking_points text
+-);
+-
+--- 4. Every time a student leaves the test screen
+-create table if not exists test_exits (
+-  id bigint generated always as identity primary key,
+-  attempt_id uuid not null,
+-  user_id uuid not null references auth.users on delete cascade,
+-  test_id bigint references test_sets(id) on delete cascade,
+-  exit_number int not null,
+-  exited_at timestamptz not null default now()
+-);
+-
+--- 5. Scores get the test and the cheating result
+-alter table scores add column if not exists test_id bigint references test_sets(id) on delete set null;
+-alter table scores add column if not exists exit_count int not null default 0;
+-alter table scores add column if not exists flagged boolean not null default false;
+-alter table scores add column if not exists auto_submitted boolean not null default false;
+-
+--- 6. Security: who can touch what
+-alter table test_sets enable row level security;
+-alter table test_questions enable row level security;
+-alter table test_question_keys enable row level security;
+-alter table test_exits enable row level security;
+-
+-revoke all on test_question_keys, test_exits from anon, authenticated;
+-grant select, insert, update, delete on test_sets, test_questions to authenticated;
+-grant select on test_exits to authenticated;
+-grant select, insert, update, delete on test_sets, test_questions, test_question_keys, test_exits to service_role;
+-
+-drop policy if exists "teachers manage test sets" on test_sets;
+-drop policy if exists "students read published tests" on test_sets;
+-create policy "teachers manage test sets" on test_sets for all to authenticated
+-  using (public.is_teacher()) with check (public.is_teacher());
+-create policy "students read published tests" on test_sets for select to authenticated
+-  using (published = true);
+-
+-drop policy if exists "teachers manage test questions" on test_questions;
+-drop policy if exists "students read questions of published tests" on test_questions;
+-create policy "teachers manage test questions" on test_questions for all to authenticated
+-  using (public.is_teacher()) with check (public.is_teacher());
+-create policy "students read questions of published tests" on test_questions for select to authenticated
+-  using (exists (select 1 from test_sets t where t.id = test_id and t.published = true));
+-
+-drop policy if exists "teachers read exits" on test_exits;
+-create policy "teachers read exits" on test_exits for select to authenticated
+-  using (public.is_teacher());
+-
+-commit;
+diff -ruN /tmp/d12/supabase/migrations/20261230000000_test_attempt_answers.sql /home/claude/work/d12/supabase/migrations/20261230000000_test_attempt_answers.sql
+--- /tmp/d12/supabase/migrations/20261230000000_test_attempt_answers.sql	2026-12-27 06:42:45.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20261230000000_test_attempt_answers.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,30 +0,0 @@
+--- Per-question results for test sets. Run AFTER 20261229000000_test_builder_and_cheating.sql
+-begin;
+-
+-create table if not exists test_attempt_answers (
+-  attempt_id uuid not null,
+-  user_id uuid not null references auth.users on delete cascade,
+-  question_id bigint not null references test_questions(id) on delete cascade,
+-  question_prompt text not null,
+-  marks int not null,
+-  earned numeric not null default 0,
+-  correct boolean not null default false,
+-  your_answer text,
+-  correct_answer text,
+-  feedback text,
+-  primary key (attempt_id, question_id)
+-);
+-
+-alter table test_attempt_answers enable row level security;
+-revoke all on test_attempt_answers from anon, authenticated;
+-grant select on test_attempt_answers to authenticated;
+-grant select, insert, update, delete on test_attempt_answers to service_role;
+-
+-drop policy if exists "read own test answers" on test_attempt_answers;
+-drop policy if exists "teachers read test answers" on test_attempt_answers;
+-create policy "read own test answers" on test_attempt_answers for select to authenticated
+-  using (user_id = auth.uid());
+-create policy "teachers read test answers" on test_attempt_answers for select to authenticated
+-  using (public.is_teacher());
+-
+-commit;
+diff -ruN /tmp/d12/supabase/migrations/20261231000000_decimal_marks.sql /home/claude/work/d12/supabase/migrations/20261231000000_decimal_marks.sql
+--- /tmp/d12/supabase/migrations/20261231000000_decimal_marks.sql	2026-12-27 06:48:45.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20261231000000_decimal_marks.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,9 +0,0 @@
+--- Decimal marks (e.g. 2.5). Run AFTER 20261230000000_test_attempt_answers.sql
+-begin;
+-alter table test_sets alter column total_marks type numeric(6,2);
+-alter table test_questions alter column marks type numeric(6,2);
+-alter table test_attempt_answers alter column marks type numeric(6,2);
+-alter table test_attempt_answers alter column earned type numeric(6,2);
+-alter table scores alter column score type numeric(6,2);
+-alter table scores alter column total type numeric(6,2);
+-commit;
+diff -ruN /tmp/d12/supabase/migrations/20270101000000_test_hardening.sql /home/claude/work/d12/supabase/migrations/20270101000000_test_hardening.sql
+--- /tmp/d12/supabase/migrations/20270101000000_test_hardening.sql	2026-12-27 06:56:00.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20270101000000_test_hardening.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,10 +0,0 @@
+-begin;
+--- Students get questions only from the server (match answers were readable directly).
+-drop policy if exists "students read questions of published tests" on test_questions;
+-alter table test_attempt_answers add column if not exists needs_review boolean not null default false;
+--- One attempt per student per test. Skipped, with a notice, if old duplicates exist.
+-do $$ begin
+-  create unique index if not exists scores_one_per_test on scores (user_id, test_id) where test_id is not null;
+-exception when unique_violation then raise notice 'Old duplicate attempts exist; the server check still applies.';
+-end $$;
+-commit;
+diff -ruN /tmp/d12/supabase/migrations/20270102000000_test_archive.sql /home/claude/work/d12/supabase/migrations/20270102000000_test_archive.sql
+--- /tmp/d12/supabase/migrations/20270102000000_test_archive.sql	2026-12-28 09:58:26.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20270102000000_test_archive.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,4 +0,0 @@
+--- Archive support for tests. Run AFTER 20270101000000_test_hardening.sql
+-begin;
+-alter table test_sets add column if not exists archived boolean not null default false;
+-commit;
+diff -ruN /tmp/d12/supabase/migrations/20270103000000_question_required.sql /home/claude/work/d12/supabase/migrations/20270103000000_question_required.sql
+--- /tmp/d12/supabase/migrations/20270103000000_question_required.sql	2026-12-28 10:04:10.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20270103000000_question_required.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,4 +0,0 @@
+--- Required questions. Run AFTER 20270102000000_test_archive.sql
+-begin;
+-alter table test_questions add column if not exists required boolean not null default true;
+-commit;
+diff -ruN /tmp/d12/supabase/migrations/20270104000000_student_signup.sql /home/claude/work/d12/supabase/migrations/20270104000000_student_signup.sql
+--- /tmp/d12/supabase/migrations/20270104000000_student_signup.sql	2026-12-31 13:55:04.000000000 +0000
++++ /home/claude/work/d12/supabase/migrations/20270104000000_student_signup.sql	1970-01-01 00:00:00.000000000 +0000
+@@ -1,23 +0,0 @@
+--- Student self sign-up. Run AFTER 20270103000000_question_required.sql
+--- Only sign-ups that the app marks as self_signup get a profile automatically.
+--- Teachers and drivers are still created by the admin, and the role is always 'student' here.
+-begin;
+-
+-create or replace function public.handle_new_user() returns trigger
+-language plpgsql security definer set search_path = public as $$
+-begin
+-  if coalesce(new.raw_user_meta_data->>'self_signup', '') <> 'true' then
+-    return new;
+-  end if;
+-  insert into public.profiles (id, role, full_name)
+-  values (new.id, 'student', coalesce(nullif(trim(new.raw_user_meta_data->>'full_name'), ''), 'Student'))
+-  on conflict (id) do nothing;
+-  return new;
+-end $$;
+-
+-drop trigger if exists on_auth_user_created on auth.users;
+-create trigger on_auth_user_created
+-  after insert on auth.users
+-  for each row execute function public.handle_new_user();
+-
+-commit;
+diff -ruN /tmp/d12/tuition_app/main.py /home/claude/work/d12/tuition_app/main.py
+--- /tmp/d12/tuition_app/main.py	2026-12-27 11:55:50.000000000 +0000
++++ /home/claude/work/d12/tuition_app/main.py	2027-01-01 14:19:49.049869863 +0000
+@@ -3,7 +3,7 @@
+ import time
+ import flet as ft
+ from services import auth, db, storage
+-from screens.theme import apply_theme, hour_color
++from screens.theme import apply_theme
+ from screens import test_sets
+ from services.version import check_for_update
+ from services.network import is_online
+@@ -17,21 +17,10 @@
+ def main(page: ft.Page):
+     apply_theme(page)
+     db.store = page.client_storage
+-    auth.on_rotate = lambda t: page.client_storage.set("refresh_token", t)
++    auth.on_rotate = None                      # sessions are never saved to the phone
++    page.client_storage.remove("refresh_token")  # remove any login saved by an older version
+     page.title = "D2 Learning Hub"
+ 
+-    def follow_the_clock(shown):
+-        while True:
+-            time.sleep(60)
+-            if hour_color() != shown:
+-                shown = hour_color()
+-                try:
+-                    apply_theme(page)
+-                    page.update()
+-                except Exception:
+-                    return          # the app was closed
+-
+-    threading.Thread(target=follow_the_clock, args=(hour_color(),), daemon=True).start()
+     page.padding = 16
+     page.scroll = ft.ScrollMode.AUTO
+     page.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
+@@ -60,9 +49,6 @@
+         if not login_lock.acquire(blocking=False):
+             return
+         storage.set_token(session["token"])
+-        saved = auth.refresh_token_of(session["token"])
+-        if saved:
+-            page.client_storage.set("refresh_token", saved)
+         welcome_view(page, session, lambda: go_home(session))
+ 
+     def show_login():
+@@ -70,19 +56,7 @@
+         page.update()
+ 
+     def open_app():
+-        saved = page.client_storage.get("refresh_token")
+-        if saved:
+-            try:
+-                session = auth.resume(saved)
+-            except Exception:
+-                offline_view(page, start)
+-                return
+-            if session:
+-                login_lock.acquire(blocking=False)
+-                storage.set_token(session["token"])
+-                go_home(session)
+-                return
+-            page.client_storage.remove("refresh_token")
++        # Always start at the login screen. The session lives only while the app is running.
+         show_login()
+ 
+     def start():
+diff -ruN /tmp/d12/tuition_app/screens/batch2.py /home/claude/work/d12/tuition_app/screens/batch2.py
+--- /tmp/d12/tuition_app/screens/batch2.py	2026-12-28 10:07:03.000000000 +0000
++++ /home/claude/work/d12/tuition_app/screens/batch2.py	2027-01-01 06:28:30.470990046 +0000
+@@ -8,7 +8,7 @@
+ from services.messages import friendly
+ from services import db, storage
+ from screens.theme import (empty_state, card, field, primary_button, section_title, avatar_widget,
+-                           TEXT, MUTED, RED, ACCENT, FIELD)
++                           TEXT, MUTED, RED, ACCENT, FIELD, WARNING_BG, WARNING_TEXT)
+ 
+ DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+ SUBJECT_CHOICES = ["Maths", "Physics", "Chemistry", "Biology", "Science", "English", "Other"]
+@@ -69,10 +69,10 @@
+     return ft.Container(
+         padding=10,
+         border_radius=10,
+-        bgcolor="#3a2a00",
++        bgcolor=WARNING_BG,
+         content=ft.Row([
+-            ft.Icon(ft.Icons.WARNING_AMBER, color="#ffb300"),
+-            ft.Text(text, color="#ffe082", size=13, expand=True),
++            ft.Icon(ft.Icons.WARNING_AMBER, color=WARNING_TEXT),
++            ft.Text(text, color=WARNING_TEXT, size=13, expand=True),
+         ]),
+     )
+ 
+diff -ruN /tmp/d12/tuition_app/screens/intro.py /home/claude/work/d12/tuition_app/screens/intro.py
+--- /tmp/d12/tuition_app/screens/intro.py	2026-12-28 10:07:03.000000000 +0000
++++ /home/claude/work/d12/tuition_app/screens/intro.py	2027-01-01 14:14:16.386297114 +0000
+@@ -41,6 +41,10 @@
+     else:
+         info_text = ""
+ 
++    # The user's photo slides up first, then the welcome text.
++    from screens.theme import avatar_widget
++    from screens.student import _avatar_url
++    avatar_box = anim_box(avatar_widget(_avatar_url(session), 96), dy=0.5, opacity=0)
+     hello = anim_box(ft.Text("Welcome back", size=16, color=ACCENT), opacity=0)
+     name_box = anim_box(
+         ft.Text(session["name"], size=34, weight=ft.FontWeight.BOLD, color=TEXT,
+@@ -74,7 +78,7 @@
+     )
+ 
+     page.add(ft.Container(
+-        content=ft.Column([hello, name_box, info_box, today_box],
++        content=ft.Column([avatar_box, hello, name_box, info_box, today_box],
+                           horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=10),
+         alignment=ft.alignment.center,
+         padding=ft.padding.only(top=30),
+@@ -82,6 +86,7 @@
+     page.update()
+ 
+     play(page, [
++        (0.1, reveal(avatar_box, opacity=1.0)),
+         (0.3, reveal(name_box)),
+         (0.5, reveal(hello, opacity=1.0)),
+         (0.5, reveal(info_box, opacity=1.0)),
+diff -ruN /tmp/d12/tuition_app/screens/login.py /home/claude/work/d12/tuition_app/screens/login.py
+--- /tmp/d12/tuition_app/screens/login.py	2026-12-31 13:55:04.000000000 +0000
++++ /home/claude/work/d12/tuition_app/screens/login.py	2027-01-01 15:12:38.570839555 +0000
+@@ -7,24 +7,31 @@
+                            anim_box, reveal, play)
+ 
+ ROLE_BUTTONS = [
+-    ("TEACHER", "teacher", "#06a94d", "#14c25e"),
+-    ("STUDENT", "student", "#e8a80c", "#f2c12a"),
+-    ("DRIVER", "driver", "#e05a00", "#ff7a00"),
++    ("Teacher", "teacher", ft.Icons.SCHOOL,
++     "Upload PDFs and videos, create tests, post notices, mark attendance, manage fees and the timetable, and view student results."),
++    ("Student", "student", ft.Icons.PERSON,
++     "Read notices, open study PDFs and videos, take tests, and check your timetable, attendance, and fees."),
++    ("Driver", "driver", ft.Icons.MONITOR_HEART,
++     "Check that the database and file storage are connected, post driver notices, and view teachers and the timetable."),
+ ]
+ 
+ 
+-def _pill(label, start, end, on_click):
++def _role_button(label, icon, description, on_click):
++    """A full-width button: icon, label, a chevron, and a short line saying what the role does."""
+     return ft.Container(
+-        content=ft.Text(label, weight=ft.FontWeight.BOLD, color="white", size=15),
+-        alignment=ft.alignment.center,
+-        height=56,
+-        border_radius=28,
+-        gradient=ft.LinearGradient(
+-            begin=ft.alignment.center_left,
+-            end=ft.alignment.center_right,
+-            colors=[start, end],
+-        ),
+-        shadow=ft.BoxShadow(blur_radius=8, color="#66000000"),
++        content=ft.Column(
++            [ft.Row(
++                [ft.Icon(icon, color=ft.Colors.ON_PRIMARY_CONTAINER, size=22),
++                 ft.Text(label, weight=ft.FontWeight.W_600, size=16,
++                         color=ft.Colors.ON_PRIMARY_CONTAINER, expand=True),
++                 ft.Icon(ft.Icons.CHEVRON_RIGHT, color=ft.Colors.ON_PRIMARY_CONTAINER)],
++                alignment=ft.MainAxisAlignment.START, spacing=14),
++             ft.Text(description, size=12, color=ft.Colors.ON_PRIMARY_CONTAINER)],
++            spacing=6, tight=True),
++        padding=ft.padding.symmetric(horizontal=20, vertical=16),
++        border_radius=12,
++        bgcolor=ft.Colors.PRIMARY_CONTAINER,
++        border=ft.border.all(1, ft.Colors.OUTLINE_VARIANT),
+         ink=True,
+         on_click=on_click,
+     )
+@@ -45,8 +52,8 @@
+     logo = ft.Column(
+         [
+             logo_image,
+-            ft.Text(info["app_name"], size=30, weight=ft.FontWeight.BOLD, color=TEXT),
+-            ft.Text("Choose how you want to log in", size=14, color=MUTED),
++            ft.Text(info["app_name"], size=28, weight=ft.FontWeight.BOLD, color=TEXT),
++            ft.Text("Sign in to continue", size=14, color=MUTED),
+         ],
+         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+         spacing=6,
+@@ -54,9 +61,9 @@
+     logo_box = anim_box(logo, dy=0.9)   # starts low, slides up
+ 
+     buttons = [
+-        _pill(label, start, end,
+-              lambda e, lbl=label, role=role: open_form(page, lbl, role, on_success))
+-        for label, role, start, end in ROLE_BUTTONS
++        _role_button(label, icon, desc,
++                     lambda e, lbl=label, role=role: open_form(page, lbl, role, on_success))
++        for label, role, icon, desc in ROLE_BUTTONS
+     ]
+     pill_boxes = [anim_box(b, dx=-1.5) for b in buttons]   # start off the left edge
+ 
+@@ -92,6 +99,9 @@
+     password = field("Password", password=True, can_reveal_password=True)
+     email.on_submit = lambda e: password.focus()
+     msg = ft.Text(color=RED)
++    # Each part slides in from its own side, one after another.
++    email_box = anim_box(email, dx=-0.15)
++    password_box = anim_box(password, dx=0.15)
+ 
+     def do_login(e):
+         try:
+@@ -116,11 +126,12 @@
+             msg.value = "If this email exists, a reset link was sent."
+         page.update()
+ 
++    login_box = anim_box(primary_button("Login", do_login), dy=0.15)
+     form = card(
+         ft.Text(label.title(), size=24, weight=ft.FontWeight.BOLD, color=TEXT),
+-        email,
+-        password,
+-        primary_button("Login", do_login),
++        email_box,
++        password_box,
++        login_box,
+         link_button("Forgot password?", forgot),
+         link_button("New student? Create an account", lambda e: signup_view(page, on_success))
+             if expected_role == "student" else ft.Container(),
+@@ -129,12 +140,28 @@
+     )
+     page.add(ft.Row([ft.Container(content=form, expand=True)], alignment=ft.MainAxisAlignment.CENTER))
+     page.update()
++    play(page, [(0.15, reveal(email_box)),
++                (0.30, reveal(password_box)),
++                (0.45, reveal(login_box))])
+ 
+ def signup_view(page, on_success):
+     page.clean()
+     page.bgcolor = current_bg()
+ 
+     name = field("Full name")
++    institution = ft.Dropdown(
++        label="I study at", hint_text="Choose one", border_radius=10,
++        options=[ft.dropdown.Option(key="tuition", text="Tuition / coaching"),
++                 ft.dropdown.Option(key="college", text="Not tuition student")],
++    )
++    class_f = field("Class (e.g. Class 10)")
++    class_f.visible = False          # only tuition students enter a class
++
++    def on_institution(e):
++        class_f.visible = institution.value == "tuition"
++        page.update()
++
++    institution.on_change = on_institution
+     email = field("Email (an address you can read)", keyboard_type=ft.KeyboardType.EMAIL)
+     password = field("Password (at least 8 characters)", password=True, can_reveal_password=True)
+     confirm = field("Type the password again", password=True, can_reveal_password=True)
+@@ -163,8 +190,13 @@
+             return show("The password must be at least 8 characters.")
+         if password.value != confirm.value:
+             return show("The two passwords do not match.")
++        if not institution.value:
++            return show("Choose whether you study at a tuition centre or a college.")
++        if institution.value == "tuition" and not (class_f.value or "").strip():
++            return show("Type your class, e.g. Class 10.")
+         try:
+-            auth.sign_up(email.value.strip(), password.value, name.value.strip())
++            auth.sign_up(email.value.strip(), password.value, name.value.strip(),
++                         institution.value, (class_f.value or "").strip() or None)
+         except Exception as ex:
+             return show(str(ex) if isinstance(ex, ValueError) else friendly(ex))
+         state["email"] = email.value.strip()
+@@ -187,10 +219,14 @@
+         except Exception as ex:
+             show(str(ex) if isinstance(ex, ValueError) else friendly(ex))
+ 
++    boxes = [anim_box(c, dx=(-0.15 if i % 2 == 0 else 0.15))
++             for i, c in enumerate([name, institution, class_f, email, password, confirm])]
++    # Hidden controls (the class box for college) still get a box; that is fine.
++    create_box = anim_box(primary_button("Create account", create), dy=0.15)
+     form = card(
+         ft.Text("Create a student account", size=22, weight=ft.FontWeight.BOLD, color=TEXT),
+-        name, email, password, confirm,
+-        primary_button("Create account", create),
++        *boxes,
++        create_box,
+         code_row,
+         msg,
+         link_button("Back to login", lambda e: login_view(page, on_success)),
+@@ -198,4 +234,6 @@
+     form_box = anim_box(form, dy=0.3)
+     page.add(ft.Row([ft.Container(content=form_box, expand=True)], alignment=ft.MainAxisAlignment.CENTER))
+     page.update()
+-    play(page, [(0.1, reveal(form_box))])
++    steps = [(0.10 + 0.12 * i, reveal(b)) for i, b in enumerate(boxes)]
++    steps.append((0.10 + 0.12 * len(boxes), reveal(create_box)))
++    play(page, steps)
+diff -ruN /tmp/d12/tuition_app/screens/notices.py /home/claude/work/d12/tuition_app/screens/notices.py
+--- /tmp/d12/tuition_app/screens/notices.py	2026-12-28 10:07:03.000000000 +0000
++++ /home/claude/work/d12/tuition_app/screens/notices.py	2027-01-01 14:14:23.358128221 +0000
+@@ -11,16 +11,22 @@
+ 
+ def _load(token):
+     return db.select("notices",
+-                     "select=id,title,body,class_name,created_at&order=created_at.desc", token)
++                     "select=id,title,body,class_name,audience,created_at&order=created_at.desc", token)
+ 
+ 
+-def notices_view(page, token, uid, can_post, rerender, class_name=None):
++def notices_view(page, token, uid, can_post, rerender, class_name=None, institution=None):
+     controls = [ft.Text("Notices", size=18, weight=ft.FontWeight.BOLD, color=TEXT)]
+ 
+     if can_post:
+         title_f = field("Notice title")
+         text_f = field("Notice text", multiline=True, min_lines=2)
+         class_f = field("For class, e.g. Class 10 (empty = everyone)")
++        audience_f = ft.Dropdown(
++            label="Who should see it", value="all", border_radius=10,
++            options=[ft.dropdown.Option(key="all", text="Everyone"),
++                     ft.dropdown.Option(key="tuition", text="Tuition students only"),
++                     ft.dropdown.Option(key="college", text="College students only")],
++        )
+         status = ft.Text(color=MUTED)
+ 
+         def post(e):
+@@ -34,6 +40,7 @@
+                     "title": title_f.value.strip(),
+                     "body": (text_f.value or "").strip(),
+                     "class_name": (class_f.value or "").strip() or None,
++                    "audience": audience_f.value or "all",
+                     "posted_by": uid,
+                 }, token)
+             except Exception as ex:
+@@ -46,7 +53,7 @@
+ 
+         controls.append(card(
+             section_title("Post a notice"),
+-            title_f, text_f, class_f, status,
++            title_f, text_f, class_f, audience_f, status,
+             primary_button("Post notice", post, icon=ft.Icons.CAMPAIGN),
+         ))
+ 
+@@ -59,8 +66,13 @@
+         controls.append(ft.Text(f"Could not load notices: {friendly(ex)}", color=RED))
+         return controls
+ 
++    def for_me(n):
++        audience = n.get("audience") or "all"
++        return audience == "all" or audience == institution
++
+     visible = rows if can_post else [
+-        n for n in rows if not n.get("class_name") or n.get("class_name") == class_name
++        n for n in rows
++        if for_me(n) and (not n.get("class_name") or n.get("class_name") == class_name)
+     ]
+     if not visible:
+         controls.append(empty_state("No notices yet.", ft.Icons.CAMPAIGN))
+@@ -79,6 +91,9 @@
+         footer = [ft.Text((n.get("created_at") or "")[:10], size=11, color=MUTED)]
+         if n.get("class_name"):
+             footer.append(ft.Text(f"For: {n['class_name']}", size=11, color=ACCENT))
++        if n.get("audience") in ("tuition", "college"):
++            label = "Tuition only" if n["audience"] == "tuition" else "College only"
++            footer.append(ft.Text(label, size=11, color=ACCENT))
+         if can_post:
+             footer.append(ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED,
+                                         tooltip="Delete notice", on_click=lambda e, nid=n["id"]: confirm(page, "Delete this notice?", "Students will no longer see it.", lambda: delete(e, nid))))
+diff -ruN /tmp/d12/tuition_app/screens/student.py /home/claude/work/d12/tuition_app/screens/student.py
+--- /tmp/d12/tuition_app/screens/student.py	2027-01-01 05:45:28.000000000 +0000
++++ /home/claude/work/d12/tuition_app/screens/student.py	2027-01-01 14:54:28.103213863 +0000
+@@ -57,6 +57,9 @@
+     body = card_grid()
+     nav_holder = ft.Container()
+     header_holder = ft.Container()
++    # Only tuition students get the Fees section.
++    sections = [s for s in STUDENT_SECTIONS
++                if not (s[0] == "Fees" and session.get("institution") != "tuition")]
+ 
+     # ---------- Account fields ----------
+     name_f = field("Your name", value=session["name"])
+@@ -128,7 +131,7 @@
+         for p in shown:
+             pdf_list.controls.append(primary_button(
+                 p["title"], lambda e, i=p["id"], k=p["b2_key"]: open_pdf(i, k),
+-                icon=ft.Icons.PICTURE_AS_PDF, color="#e05a00"))
++                icon=ft.Icons.PICTURE_AS_PDF))
+ 
+     def load_pdfs():
+         try:
+@@ -367,7 +370,7 @@
+     # ---------- Section switching ----------
+     builders = {
+         "Notices": lambda: notices_view(page, token, session["uid"], False, show,
+-                                        session.get("class_name")),
++                                        session.get("class_name"), session.get("institution")),
+         "PDFs": pdfs_view,
+         "Tests": lambda: test_sets.student_tests(page, token, session, show),
+         "Timetable": lambda: batch2.timetable(page, token, False, show),
+@@ -385,7 +388,7 @@
+             return
+         msg.value = ""
+         body.controls = [ft.ProgressRing(color=ACCENT)]
+-        nav_holder.content = section_nav(STUDENT_SECTIONS, show, selected=name)
++        nav_holder.content = section_nav(sections, show, selected=name)
+         db.failed = False
+         page.update()
+         try:
+@@ -406,4 +409,4 @@
+     refresh_header()
+     page.add(header_holder, nav_holder, body)
+     saved_tab = page.client_storage.get("student_tab")
+-    show(saved_tab if saved_tab in [n for n, _ in STUDENT_SECTIONS] else "Notices")
+\ No newline at end of file
++    show(saved_tab if saved_tab in [n for n, _ in sections] else "Notices")
+\ No newline at end of file
+diff -ruN /tmp/d12/tuition_app/screens/teacher.py /home/claude/work/d12/tuition_app/screens/teacher.py
+--- /tmp/d12/tuition_app/screens/teacher.py	2027-01-01 05:45:28.000000000 +0000
++++ /home/claude/work/d12/tuition_app/screens/teacher.py	2027-01-01 14:39:01.424297479 +0000
+@@ -472,13 +472,32 @@
+ 
+ 
+     # ---------- Students ----------
++    def set_access(uid, disabled):
++        from screens.theme import confirm, toast
++        def do_it():
++            try:
++                db.update("profiles", f"id=eq.{uid}", {"disabled": disabled}, token)
++                toast(page, "Access removed." if disabled else "Access restored.", ok=True)
++            except Exception as ex:
++                traceback.print_exc()
++                toast(page, f"Could not change access: {friendly(ex)}", ok=False)
++            refresh_students()
++            page.update()
++        if disabled:
++            confirm(page, "Remove this student's access?",
++                    "They will not be able to sign in until you restore it.", do_it,
++                    yes_text="Remove")
++        else:
++            do_it()
++
+     def refresh_students(e=None):
+         try:
+             names, roles = _names(token)
+             downloads = db.select("downloads", "select=pdf_id,user_id", token)
+             scores = db.select("scores", "select=user_id,score,total,taken_at&order=taken_at.desc", token)
+-            logins = {p["id"]: p.get("last_login")
+-                      for p in db.select("profiles", "select=id,last_login", token)}
++            profiles_by_id = {p["id"]: p for p in
++                              db.select("profiles", "select=id,last_login,institution,class_name,disabled", token)}
++            logins = {pid: p.get("last_login") for pid, p in profiles_by_id.items()}
+         except Exception as ex:
+             traceback.print_exc()
+             students_count.value = ""
+@@ -493,12 +512,21 @@
+             items.append(empty_state("No students yet.", ft.Icons.PEOPLE))
+         for uid in students:
+             pdf_count = len({d["pdf_id"] for d in downloads if d["user_id"] == uid})
++            prof = profiles_by_id.get(uid, {})
+             mine = [s for s in scores if s["user_id"] == uid]
+             last = (f"Last test: {mine[0]['score']} / {mine[0]['total']}" if mine else "No test yet")
++            where = {"tuition": "Tuition", "college": "College"}.get(prof.get("institution"), "Not set")
+             items.append(_row(ft.Icons.PERSON, ACCENT, names.get(uid, "Unnamed"),
++                              f"{where} · {prof.get('class_name') or 'No class'}",
+                               f"{pdf_count} PDF(s) downloaded",
+                               f"{len(mine)} test(s) done. {last}",
+                               f"Last login: {_when(logins.get(uid)) or 'never'}"))
++            if prof.get("disabled"):
++                items.append(ft.Text("Access is OFF. This student cannot sign in.", color=RED, size=12))
++            items.append(primary_button(
++                "Restore access" if prof.get("disabled") else "Remove access",
++                lambda e, u=uid, off=not prof.get("disabled"): set_access(u, off),
++                icon=ft.Icons.PERSON_ADD if prof.get("disabled") else ft.Icons.PERSON_REMOVE))
+         students_list.controls = items
+ 
+     def students_view():
+diff -ruN /tmp/d12/tuition_app/screens/test_sets.py /home/claude/work/d12/tuition_app/screens/test_sets.py
+--- /tmp/d12/tuition_app/screens/test_sets.py	2026-12-28 10:04:10.000000000 +0000
++++ /home/claude/work/d12/tuition_app/screens/test_sets.py	2027-01-01 06:28:23.471236672 +0000
+@@ -8,7 +8,7 @@
+ import flet as ft
+ from services.messages import friendly
+ 
+-from screens.theme import ACCENT, RED, primary_button, _once, toast, confirm, loading
++from screens.theme import ACCENT, RED, BG, CARD, FIELD, TEXT, MUTED, BORDER, primary_button, _once, toast, confirm, loading
+ from services import api, db
+ 
+ LETTERS = ["a", "b", "c", "d"]
+@@ -30,13 +30,13 @@
+ }
+ 
+ 
+-# ---- Google Forms look: light page, white question cards, dark text, purple accents ----
+-GF_PAGE = "#f0ebf8"
+-GF_CARD = "#ffffff"
+-GF_TEXT = "#202124"
+-GF_MUTED = "#5f6368"
+-GF_LINE = "#dadce0"
+-GF_PURPLE = "#673ab7"
++# ---- Question-paper look, built from the app's theme colours so it matches light and dark mode ----
++GF_PAGE = FIELD
++GF_CARD = CARD
++GF_TEXT = TEXT
++GF_MUTED = MUTED
++GF_LINE = BORDER
++GF_PURPLE = ACCENT
+ 
+ 
+ def gf_root():
+@@ -47,13 +47,13 @@
+ 
+ 
+ def gf_card(*controls):
+-    """White question card with a purple left edge, like Google Forms."""
++    """Question card with an accent edge on the left."""
+     return ft.Container(
+         content=ft.Column(list(controls), spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+         bgcolor=GF_CARD, border_radius=8,
+         border=ft.border.only(left=ft.BorderSide(6, GF_PURPLE)),
+         padding=ft.padding.only(left=22, right=18, top=18, bottom=18),
+-        shadow=ft.BoxShadow(blur_radius=3, color="#1f000000", offset=ft.Offset(0, 1)),
++        shadow=ft.BoxShadow(blur_radius=3, color="#14000000", offset=ft.Offset(0, 1)),
+     )
+ 
+ def gf_title(text):
+diff -ruN /tmp/d12/tuition_app/screens/theme.py /home/claude/work/d12/tuition_app/screens/theme.py
+--- /tmp/d12/tuition_app/screens/theme.py	2027-01-01 05:45:28.000000000 +0000
++++ /home/claude/work/d12/tuition_app/screens/theme.py	2027-01-01 14:19:49.050058996 +0000
+@@ -8,6 +8,7 @@
+ import threading as _threading
+ import time as _time
+ import flet as ft
++from urllib.parse import quote
+ from config import APP_VERSION, APP_BUILD, YOUTUBE_CHANNEL_URL
+ from services.version import check_for_update
+ 
+@@ -19,19 +20,19 @@
+ MUTED = ft.Colors.ON_SURFACE_VARIANT
+ BORDER = ft.Colors.OUTLINE_VARIANT
+ RED = ft.Colors.ERROR
++SUCCESS = "#15803d"
++WARNING_BG = "#fef3c7"
++WARNING_TEXT = "#92400e"
++
++# Brand colours used for the header and the app's seed colour.
++BRAND = "#1e3a8a"        # deep navy blue
++BRAND_DARK = "#172554"   # darker navy for the header gradient
++HEADER_TEXT = "#ffffff"
++HEADER_SUBTEXT = "#bfdbfe"
+ 
+ 
+-# One colour per hour: cool nights, warm mornings, fresh midday, sunset evenings.
+-HOUR_COLORS = [
+-    "#312e81", "#3730a3", "#4338ca", "#4c1d95", "#7e22ce", "#be185d",   # 0-5
+-    "#c2410c", "#ea580c", "#d97706", "#b45309", "#a16207", "#4d7c0f",   # 6-11
+-    "#15803d", "#047857", "#0f766e", "#0e7490", "#0369a1", "#c2410c",   # 12-17
+-    "#dc2626", "#be123c", "#9d174d", "#6d28d9", "#1d4ed8", "#1e40af",   # 18-23
+-]
+-
+-
+-def hour_color():
+-    return HOUR_COLORS[datetime.datetime.now().hour]
++def brand_color():
++    return BRAND
+ 
+ 
+ def current_bg():
+@@ -49,13 +50,13 @@
+     if url:
+         content = ft.Image(src=url, width=size, height=size, fit=ft.ImageFit.COVER)
+     else:
+-        content = ft.Icon(ft.Icons.PERSON, color="white", size=size * 0.6)
++        content = ft.Icon(ft.Icons.PERSON, color=HEADER_TEXT, size=size * 0.6)
+     return ft.Container(
+         content=content,
+         width=size,
+         height=size,
+         border_radius=size / 2,
+-        bgcolor="#1e40af",
++        bgcolor=BRAND,
+         alignment=ft.alignment.center,
+         clip_behavior=ft.ClipBehavior.HARD_EDGE,
+     )
+@@ -65,10 +66,10 @@
+     """Top bar with the user's photo, name, and logout."""
+     right = []
+     if on_logout:
+-        right.append(ft.IconButton(icon=ft.Icons.LOGOUT, icon_color="white",
++        right.append(ft.IconButton(icon=ft.Icons.LOGOUT, icon_color=HEADER_TEXT,
+                                    tooltip="Logout", on_click=on_logout))
+ 
+-    right.insert(0, ft.IconButton(icon=ft.Icons.SETTINGS, icon_color="white", tooltip="App info and settings",
++    right.insert(0, ft.IconButton(icon=ft.Icons.SETTINGS, icon_color=HEADER_TEXT, tooltip="App info and settings",
+                                   on_click=lambda e: app_info(e.page, subtitle)))
+ 
+     if HAS_BANNER:
+@@ -77,7 +78,7 @@
+         background = {"gradient": ft.LinearGradient(
+             begin=ft.alignment.center_left,
+             end=ft.alignment.center_right,
+-            colors=[hour_color(), "#1e1b4b"],
++            colors=[BRAND, BRAND_DARK],
+         )}
+ 
+     return ft.Container(
+@@ -86,8 +87,8 @@
+                 ft.Row([
+                     avatar_widget(avatar_url, 40),
+                     ft.Column([
+-                        ft.Text(title, size=17, weight=ft.FontWeight.BOLD, color="white"),
+-                        ft.Text(subtitle, size=12, color="#dbeafe"),
++                        ft.Text(title, size=17, weight=ft.FontWeight.W_600, color=HEADER_TEXT),
++                        ft.Text(subtitle, size=12, color=HEADER_SUBTEXT),
+                     ], spacing=0),
+                 ]),
+                 ft.Row(right),
+@@ -96,7 +97,7 @@
+         ),
+         padding=ft.padding.symmetric(horizontal=16, vertical=14),
+         border_radius=14,
+-        shadow=ft.BoxShadow(blur_radius=10, color="#55000000"),
++        shadow=ft.BoxShadow(blur_radius=12, color="#33000000", offset=ft.Offset(0, 2)),
+         **background,
+     )
+ 
+@@ -106,11 +107,11 @@
+     return ft.Container(
+         content=ft.Column(list(controls), spacing=10,
+                           horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+-        padding=16,
++        padding=18,
+         bgcolor=CARD,
+-        border_radius=14,
++        border_radius=12,
+         border=ft.border.all(1, BORDER),
+-        shadow=ft.BoxShadow(blur_radius=8, color="#26000000", offset=ft.Offset(0, 2)),
++        shadow=ft.BoxShadow(blur_radius=4, color="#0f000000", offset=ft.Offset(0, 1)),
+     )
+ 
+ 
+@@ -177,9 +178,9 @@
+         bgcolor=color,
+         color=ft.Colors.ON_PRIMARY,
+         elevation=0,
+-        height=48,
+-        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),
+-                             padding=ft.padding.symmetric(horizontal=20, vertical=12)),
++        height=44,
++        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10),
++                             padding=ft.padding.symmetric(horizontal=18, vertical=10)),
+     )
+ 
+ 
+@@ -291,15 +292,25 @@
+         page.client_storage.set("theme", mode)
+     else:
+         mode = page.client_storage.get("theme") or "light"
+-    page.theme = ft.Theme(color_scheme_seed=hour_color())
+-    page.dark_theme = ft.Theme(color_scheme_seed=hour_color())
++    page.theme = ft.Theme(color_scheme_seed=BRAND)
++    page.dark_theme = ft.Theme(color_scheme_seed=BRAND)
+     page.theme_mode = ft.ThemeMode.DARK if mode == "dark" else ft.ThemeMode.LIGHT
+     page.bgcolor = BG
+ 
+ 
++SUPPORT_EMAIL = "aradhyshuklapro@gmail.com"
++SUPPORT_PHONE = "9826259920"
++SUPPORT_DIAL = "+91" + SUPPORT_PHONE
++
++
+ def app_info(page, role):
+     note = ft.Text("", color=MUTED)
+ 
++    def details_text():
++        return (f"App version: {APP_VERSION} (build {APP_BUILD})\n"
++                f"Role: {role}\n"
++                f"Device: {page.platform}")
++
+     def toggle(e):
+         apply_theme(page, "dark" if e.control.value else "light")
+         page.update()
+@@ -316,17 +327,28 @@
+         page.update()
+ 
+     def copy(e):
+-        page.set_clipboard(f"App {APP_VERSION} (build {APP_BUILD}), {role}")
+-        note.value = "Copied. Send it to your institute with a description of the problem."
++        page.set_clipboard(details_text())
++        note.value = "Copied. Paste it into your message along with what went wrong."
+         page.update()
+ 
++    def email_bug(e):
++        subject = f"Bug report: D2 Learning Hub {APP_VERSION}"
++        body = (f"What happened:\n\n\nWhat you expected:\n\n\n"
++                f"---\n{details_text()}")
++        page.launch_url(f"mailto:{SUPPORT_EMAIL}?subject={quote(subject)}&body={quote(body)}")
++
+     dlg = ft.AlertDialog(
+         title=ft.Text("App info and support"),
+         content=ft.Column([
+             ft.Text(f"Version {APP_VERSION} (build {APP_BUILD})"),
+             ft.Switch(label="Dark mode", value=page.theme_mode == ft.ThemeMode.DARK, on_change=toggle),
+             ft.OutlinedButton("Check for updates", on_click=check),
+-            ft.OutlinedButton("Report an issue: copy app details", on_click=copy),
++            ft.Text("Found a problem?", weight=ft.FontWeight.BOLD),
++            ft.Text("Tap Email bug report and describe what happened. Or call us.", size=13, color=MUTED),
++            ft.FilledButton("Email bug report", icon=ft.Icons.MAIL, on_click=email_bug),
++            ft.OutlinedButton(f"Call {SUPPORT_PHONE}", icon=ft.Icons.CALL,
++                              on_click=lambda e: page.launch_url(f"tel:{SUPPORT_DIAL}")),
++            ft.OutlinedButton("Copy app details", icon=ft.Icons.COPY, on_click=copy),
+             ft.Text("Privacy and AI grading", weight=ft.FontWeight.BOLD),
+             ft.Text("Records are kept on the institute's server with access by role. Short answers may be "
+                     "checked by Google's Gemini AI, and Google may use and review what is sent. A teacher can "
+@@ -358,7 +380,7 @@
+     """Short message at the bottom of the screen: green for success, red for a problem."""
+     page.snack_bar = ft.SnackBar(
+         content=ft.Text(text, color="#ffffff"),
+-        bgcolor="#1b5e20" if ok else "#b71c1c",
++        bgcolor=SUCCESS if ok else "#b91c1c",
+         duration=3000,
+     )
+     page.snack_bar.open = True
+@@ -380,7 +402,7 @@
+         content=ft.Text(message),
+         actions=[
+             ft.TextButton("Cancel", on_click=lambda e: close()),
+-            ft.ElevatedButton(yes_text, on_click=yes, bgcolor="#b71c1c", color="#ffffff"),
++            ft.ElevatedButton(yes_text, on_click=yes, bgcolor="#b91c1c", color="#ffffff", elevation=0),
+         ],
+     )
+     page.open(dlg)
+diff -ruN /tmp/d12/tuition_app/services/auth.py /home/claude/work/d12/tuition_app/services/auth.py
+--- /tmp/d12/tuition_app/services/auth.py	2026-12-31 13:55:04.000000000 +0000
++++ /home/claude/work/d12/tuition_app/services/auth.py	2027-01-01 14:14:06.730527760 +0000
+@@ -70,7 +70,7 @@
+ 
+ def _load_profile(token, uid):
+     r = requests.get(
+-        f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,full_name,avatar_key,class_name",
++        f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,full_name,avatar_key,class_name,institution,disabled",
+         headers=auth_headers(token),
+         timeout=15,
+     )
+@@ -79,6 +79,8 @@
+     rows = r.json()
+     if not rows:
+         raise ValueError("No profile found. Ask your teacher to set up your account.")
++    if rows[0].get("disabled"):
++        raise ValueError("This account has been removed. Please contact your teacher.")
+     return {
+         "token": token,
+         "uid": uid,
+@@ -86,6 +88,7 @@
+         "name": rows[0].get("full_name") or uid,
+         "avatar_key": rows[0].get("avatar_key"),
+         "class_name": rows[0].get("class_name"),
++        "institution": rows[0].get("institution"),
+     }
+ 
+ 
+@@ -176,13 +179,17 @@
+         return "Something went wrong. Please try again."
+ 
+ 
+-def sign_up(email, password, full_name):
++def sign_up(email, password, full_name, institution=None, class_name=None):
+     """Creates a student account. Supabase emails a 6-digit code that must be entered before login works."""
++    data = {"full_name": full_name, "self_signup": "true"}
++    if institution:
++        data["institution"] = institution      # 'tuition' or 'college'
++    if class_name:
++        data["class_name"] = class_name
+     r = requests.post(
+         f"{SUPABASE_URL}/auth/v1/signup",
+         headers=auth_headers(),
+-        json={"email": email, "password": password,
+-              "data": {"full_name": full_name, "self_signup": "true"}},
++        json={"email": email, "password": password, "data": data},
+         timeout=15,
+     )
+     if r.status_code not in (200, 201):

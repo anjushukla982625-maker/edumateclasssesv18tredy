@@ -1,5 +1,5 @@
 import { aiCheck } from "../_shared/ai.ts";
-import { createTest, addTestQuestion, publishTest, listTests, startTest, submitTestSet, logExit, listTestQuestions, deleteTestQuestion, listTestAnswers, markTestAnswer } from "../_shared/tests.ts";
+import { createTest, addTestQuestion, publishTest, listTests, startTest, submitTestSet, logExit, listTestQuestions, deleteTestQuestion, listTestAnswers, markTestAnswer, deleteTest, archiveTest } from "../_shared/tests.ts";
 import { admin, handle, HttpError, requireRole, requireUser, type Caller } from "../_shared/common.ts";
 import { fileSize, pingStorage, removeFile, uploadUrl } from "../_shared/b2.ts";
 
@@ -372,6 +372,8 @@ Deno.serve(handle(async (req) => {
     case "log-exit":          return json(await logExit(c, body));
     case "list-test-questions": return json(await listTestQuestions(c, body));
     case "delete-test-question": return json(await deleteTestQuestion(c, body));
+    case "delete-test": return json(await deleteTest(c, body));
+    case "archive-test": return json(await archiveTest(c, body));
     case "list-test-answers": return json(await listTestAnswers(c, body));
     case "mark-test-answer":  return json(await markTestAnswer(c, body));
     default: throw new HttpError(400, "Unknown action.");

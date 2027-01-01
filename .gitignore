@@ -7,3 +7,8 @@ tuition_app_v18.zip
 
 *.jks
 *.keystore
+
+# Signing secrets: never commit
+*.jks
+*.keystore
+config.py

@@ -1,11 +1,14 @@
 # screens/theme.py - shared colors, widgets, the header with a round photo, and animations.
 import datetime
+import threading
+import time
 import os
 import traceback
 import requests
 import threading as _threading
 import time as _time
 import flet as ft
+from urllib.parse import quote
 from config import APP_VERSION, APP_BUILD, YOUTUBE_CHANNEL_URL
 from services.version import check_for_update
 
@@ -17,19 +20,19 @@ TEXT = ft.Colors.ON_SURFACE
 MUTED = ft.Colors.ON_SURFACE_VARIANT
 BORDER = ft.Colors.OUTLINE_VARIANT
 RED = ft.Colors.ERROR
+SUCCESS = "#15803d"
+WARNING_BG = "#fef3c7"
+WARNING_TEXT = "#92400e"
+
+# Brand colours used for the header and the app's seed colour.
+BRAND = "#1e3a8a"        # deep navy blue
+BRAND_DARK = "#172554"   # darker navy for the header gradient
+HEADER_TEXT = "#ffffff"
+HEADER_SUBTEXT = "#bfdbfe"
 
 
-# One colour per hour: cool nights, warm mornings, fresh midday, sunset evenings.
-HOUR_COLORS = [
-    "#312e81", "#3730a3", "#4338ca", "#4c1d95", "#7e22ce", "#be185d",   # 0-5
-    "#c2410c", "#ea580c", "#d97706", "#b45309", "#a16207", "#4d7c0f",   # 6-11
-    "#15803d", "#047857", "#0f766e", "#0e7490", "#0369a1", "#c2410c",   # 12-17
-    "#dc2626", "#be123c", "#9d174d", "#6d28d9", "#1d4ed8", "#1e40af",   # 18-23
-]
-
-
-def hour_color():
-    return HOUR_COLORS[datetime.datetime.now().hour]
+def brand_color():
+    return BRAND
 
 
 def current_bg():
@@ -47,13 +50,13 @@ def avatar_widget(url, size=48):
     if url:
         content = ft.Image(src=url, width=size, height=size, fit=ft.ImageFit.COVER)
     else:
-        content = ft.Icon(ft.Icons.PERSON, color="white", size=size * 0.6)
+        content = ft.Icon(ft.Icons.PERSON, color=HEADER_TEXT, size=size * 0.6)
     return ft.Container(
         content=content,
         width=size,
         height=size,
         border_radius=size / 2,
-        bgcolor="#1e40af",
+        bgcolor=BRAND,
         alignment=ft.alignment.center,
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
     )
@@ -63,10 +66,10 @@ def header(title, subtitle, on_logout=None, avatar_url=None):
     """Top bar with the user's photo, name, and logout."""
     right = []
     if on_logout:
-        right.append(ft.IconButton(icon=ft.Icons.LOGOUT, icon_color="white",
+        right.append(ft.IconButton(icon=ft.Icons.LOGOUT, icon_color=HEADER_TEXT,
                                    tooltip="Logout", on_click=on_logout))
 
-    right.insert(0, ft.IconButton(icon=ft.Icons.SETTINGS, icon_color="white", tooltip="App info and settings",
+    right.insert(0, ft.IconButton(icon=ft.Icons.SETTINGS, icon_color=HEADER_TEXT, tooltip="App info and settings",
                                   on_click=lambda e: app_info(e.page, subtitle)))
 
     if HAS_BANNER:
@@ -75,17 +78,17 @@ def header(title, subtitle, on_logout=None, avatar_url=None):
         background = {"gradient": ft.LinearGradient(
             begin=ft.alignment.center_left,
             end=ft.alignment.center_right,
-            colors=[hour_color(), "#1e1b4b"],
+            colors=[BRAND, BRAND_DARK],
         )}
 
     return ft.Container(
         content=ft.Row(
             [
                 ft.Row([
-                    avatar_widget(avatar_url, 48),
+                    avatar_widget(avatar_url, 40),
                     ft.Column([
-                        ft.Text(title, size=20, weight=ft.FontWeight.BOLD, color="white"),
-                        ft.Text(subtitle, size=13, color="#dbeafe"),
+                        ft.Text(title, size=17, weight=ft.FontWeight.W_600, color=HEADER_TEXT),
+                        ft.Text(subtitle, size=12, color=HEADER_SUBTEXT),
                     ], spacing=0),
                 ]),
                 ft.Row(right),
@@ -94,7 +97,7 @@ def header(title, subtitle, on_logout=None, avatar_url=None):
         ),
         padding=ft.padding.symmetric(horizontal=16, vertical=14),
         border_radius=14,
-        shadow=ft.BoxShadow(blur_radius=10, color="#55000000"),
+        shadow=ft.BoxShadow(blur_radius=12, color="#33000000", offset=ft.Offset(0, 2)),
         **background,
     )
 
@@ -104,11 +107,11 @@ def card(*controls):
     return ft.Container(
         content=ft.Column(list(controls), spacing=10,
                           horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-        padding=16,
+        padding=18,
         bgcolor=CARD,
-        border_radius=14,
+        border_radius=12,
         border=ft.border.all(1, BORDER),
-        shadow=ft.BoxShadow(blur_radius=8, color="#26000000", offset=ft.Offset(0, 2)),
+        shadow=ft.BoxShadow(blur_radius=4, color="#0f000000", offset=ft.Offset(0, 1)),
     )
 
 
@@ -135,34 +138,28 @@ def field(label, **kwargs):
 
 
 def _once(handler):
-    """Ignores extra taps and dims the button while its action is still running."""
+    """Prevent duplicate submissions without adding a full-screen overlay."""
     lock = _threading.Lock()
 
     def run(e):
         if not lock.acquire(blocking=False):
             return
+        control = e.control
+        was_disabled = getattr(control, "disabled", False)
         try:
-            e.control.opacity = 0.5
-            e.control.update()
-            spinner = ft.ProgressBar(top=0, left=0, right=0)
-            target = e.page
-            target.overlay.append(spinner)
-            target.update()
-            try:
-                handler(e)
-            except Exception as ex:
-                traceback.print_exc()
-                target.open(ft.SnackBar(ft.Text(friendly(ex))))
-            finally:
-                target.overlay.remove(spinner)
-                target.update()
+            control.disabled = True
+            control.update()
+            handler(e)
+        except Exception as ex:
+            traceback.print_exc()
+            e.page.open(ft.SnackBar(ft.Text(friendly(ex))))
         finally:
-            lock.release()
-            e.control.opacity = 1
             try:
-                e.control.update()
+                control.disabled = was_disabled
+                control.update()
             except Exception:
-                pass        # the screen changed and the button is gone
+                pass
+            lock.release()
     return run
 
 
@@ -175,9 +172,9 @@ def primary_button(text, on_click, icon=None, color=ACCENT):
         bgcolor=color,
         color=ft.Colors.ON_PRIMARY,
         elevation=0,
-        height=48,
-        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),
-                             padding=ft.padding.symmetric(horizontal=20, vertical=12)),
+        height=44,
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10),
+                             padding=ft.padding.symmetric(horizontal=18, vertical=10)),
     )
 
 
@@ -186,29 +183,51 @@ def link_button(text, on_click):
 
 
 def section_nav(options, on_pick, selected=None):
-    """Horizontal tab bar with icons. Swipe sideways when there are many sections."""
+    """Clean tab bar: icon and label, with a thin underline under the active tab."""
     tabs = []
     for label, icon in options:
         active = label == selected
+        color = ACCENT if active else MUTED
         tabs.append(ft.Container(
-            content=ft.Row(
-                [ft.Icon(icon, size=16, color="white" if active else TEXT),
-                 ft.Text(label, size=14, weight=ft.FontWeight.W_600, color="white" if active else TEXT)],
-                spacing=6, tight=True,
-            ),
-            padding=ft.padding.symmetric(horizontal=14, vertical=10),
-            border_radius=20,
-            bgcolor=ACCENT if active else CARD,
-            border=ft.border.all(1, ACCENT if active else BORDER),
+            content=ft.Column(
+                [ft.Row([ft.Icon(icon, size=18, color=color),
+                         ft.Text(label, size=14, weight=ft.FontWeight.W_600 if active else ft.FontWeight.W_400,
+                                 color=TEXT if active else MUTED)],
+                        spacing=6, tight=True),
+                 ft.Container(height=3, width=28 if active else 0, bgcolor=ACCENT, border_radius=3,
+                              animate=ft.Animation(220, ft.AnimationCurve.EASE_OUT))],
+                spacing=6, horizontal_alignment=ft.CrossAxisAlignment.CENTER, tight=True),
+            padding=ft.padding.only(left=10, right=10, top=8, bottom=4),
             ink=True,
+            border_radius=8,
             on_click=lambda e, l=label: on_pick(l),
         ))
-    return ft.Row(tabs, scroll=ft.ScrollMode.AUTO, spacing=8)
-
+    return ft.Container(
+        content=ft.Row(tabs, scroll=ft.ScrollMode.AUTO, spacing=2),
+        border=ft.border.only(bottom=ft.BorderSide(1, BORDER)),
+        padding=ft.padding.only(bottom=2),
+    )
 
 def card_grid():
-    """Cards stack top to bottom and fill the screen width on phones."""
-    return ft.Column(spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    """Cards stack top to bottom and fill the screen width on phones. Fades in when a section opens."""
+    return ft.Column(spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                     animate_opacity=ft.Animation(260, ft.AnimationCurve.EASE_OUT))
+
+
+def reveal_body(page, body, delay=0.03):
+    """Fades a section in after its content is ready."""
+    body.opacity = 0
+    page.update()
+
+    def run():
+        time.sleep(delay)
+        body.opacity = 1
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 # ---------- Animations ----------
@@ -267,14 +286,24 @@ def apply_theme(page, mode=None):
         page.client_storage.set("theme", mode)
     else:
         mode = page.client_storage.get("theme") or "light"
-    page.theme = ft.Theme(color_scheme_seed=hour_color())
-    page.dark_theme = ft.Theme(color_scheme_seed=hour_color())
+    page.theme = ft.Theme(color_scheme_seed=BRAND)
+    page.dark_theme = ft.Theme(color_scheme_seed=BRAND)
     page.theme_mode = ft.ThemeMode.DARK if mode == "dark" else ft.ThemeMode.LIGHT
     page.bgcolor = BG
 
 
+SUPPORT_EMAIL = "aradhyshuklapro@gmail.com"
+SUPPORT_PHONE = "9826259920"
+SUPPORT_DIAL = "+91" + SUPPORT_PHONE
+
+
 def app_info(page, role):
     note = ft.Text("", color=MUTED)
+
+    def details_text():
+        return (f"App version: {APP_VERSION} (build {APP_BUILD})\n"
+                f"Role: {role}\n"
+                f"Device: {page.platform}")
 
     def toggle(e):
         apply_theme(page, "dark" if e.control.value else "light")
@@ -292,9 +321,15 @@ def app_info(page, role):
         page.update()
 
     def copy(e):
-        page.set_clipboard(f"App {APP_VERSION} (build {APP_BUILD}), {role}")
-        note.value = "Copied. Send it to your institute with a description of the problem."
+        page.set_clipboard(details_text())
+        note.value = "Copied. Paste it into your message along with what went wrong."
         page.update()
+
+    def email_bug(e):
+        subject = f"Bug report: D2 Learning Hub {APP_VERSION}"
+        body = (f"What happened:\n\n\nWhat you expected:\n\n\n"
+                f"---\n{details_text()}")
+        page.launch_url(f"mailto:{SUPPORT_EMAIL}?subject={quote(subject)}&body={quote(body)}")
 
     dlg = ft.AlertDialog(
         title=ft.Text("App info and support"),
@@ -302,7 +337,12 @@ def app_info(page, role):
             ft.Text(f"Version {APP_VERSION} (build {APP_BUILD})"),
             ft.Switch(label="Dark mode", value=page.theme_mode == ft.ThemeMode.DARK, on_change=toggle),
             ft.OutlinedButton("Check for updates", on_click=check),
-            ft.OutlinedButton("Report an issue: copy app details", on_click=copy),
+            ft.Text("Found a problem?", weight=ft.FontWeight.BOLD),
+            ft.Text("Tap Email bug report and describe what happened. Or call us.", size=13, color=MUTED),
+            ft.FilledButton("Email bug report", icon=ft.Icons.MAIL, on_click=email_bug),
+            ft.OutlinedButton(f"Call {SUPPORT_PHONE}", icon=ft.Icons.CALL,
+                              on_click=lambda e: page.launch_url(f"tel:{SUPPORT_DIAL}")),
+            ft.OutlinedButton("Copy app details", icon=ft.Icons.COPY, on_click=copy),
             ft.Text("Privacy and AI grading", weight=ft.FontWeight.BOLD),
             ft.Text("Records are kept on the institute's server with access by role. Short answers may be "
                     "checked by Google's Gemini AI, and Google may use and review what is sent. A teacher can "
@@ -327,3 +367,46 @@ def friendly(ex):
         return "No internet connection. Check it and try again."
     return "Something went wrong. Please try again."
 
+
+
+
+def toast(page, text, ok=True):
+    """Short message at the bottom of the screen: green for success, red for a problem."""
+    page.snack_bar = ft.SnackBar(
+        content=ft.Text(text, color="#ffffff"),
+        bgcolor=SUCCESS if ok else "#b91c1c",
+        duration=3000,
+    )
+    page.snack_bar.open = True
+    page.update()
+
+
+def confirm(page, title, message, on_yes, yes_text="Delete"):
+    """Asks before anything is deleted. Nothing happens unless the user taps the confirm button."""
+    def close():
+        page.close(dlg)
+
+    def yes(e):
+        close()
+        on_yes()
+
+    dlg = ft.AlertDialog(
+        modal=True,
+        title=ft.Text(title),
+        content=ft.Text(message),
+        actions=[
+            ft.TextButton("Cancel", on_click=lambda e: close()),
+            ft.ElevatedButton(yes_text, on_click=yes, bgcolor="#b91c1c", color="#ffffff", elevation=0),
+        ],
+    )
+    page.open(dlg)
+
+
+def loading(text="Loading...", color=None):
+    """Spinner shown while a list loads, so the screen never looks blank."""
+    return ft.Container(
+        content=ft.Column(
+            [ft.ProgressRing(width=28, height=28, color=ACCENT),
+             ft.Text(text, color=color or MUTED)],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8),
+        padding=ft.padding.symmetric(vertical=24), alignment=ft.alignment.center)

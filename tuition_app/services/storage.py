@@ -51,13 +51,6 @@ def files_exist(keys):
     return call("check-files", _token(), keys=list(keys))["exists"]
 
 
-def file_exists(key_name):
-    try:
-        return bool(files_exist([key_name]).get(key_name))
-    except Exception:
-        return False
-
-
 def check_connection():
     try:
         r = call("check-storage", _token())

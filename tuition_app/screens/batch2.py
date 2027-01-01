@@ -4,9 +4,11 @@ import re
 import traceback
 import uuid
 import flet as ft
+from screens.theme import confirm, toast
+from services.messages import friendly
 from services import db, storage
 from screens.theme import (empty_state, card, field, primary_button, section_title, avatar_widget,
-                           TEXT, MUTED, RED, ACCENT, FIELD)
+                           TEXT, MUTED, RED, ACCENT, FIELD, WARNING_BG, WARNING_TEXT)
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 SUBJECT_CHOICES = ["Maths", "Physics", "Chemistry", "Biology", "Science", "English", "Other"]
@@ -53,7 +55,7 @@ def _row(icon, color, title, *lines, trailing=None):
 
 def _err(ex):
     traceback.print_exc()
-    return ft.Text(f"Error: {str(ex)[:200]}", color=RED)
+    return ft.Text(f"Error: {friendly(ex)}", color=RED)
 
 
 def _dropdown(label, options):
@@ -67,10 +69,10 @@ def _warning_note(text):
     return ft.Container(
         padding=10,
         border_radius=10,
-        bgcolor="#3a2a00",
+        bgcolor=WARNING_BG,
         content=ft.Row([
-            ft.Icon(ft.Icons.WARNING_AMBER, color="#ffb300"),
-            ft.Text(text, color="#ffe082", size=13, expand=True),
+            ft.Icon(ft.Icons.WARNING_AMBER, color=WARNING_TEXT),
+            ft.Text(text, color=WARNING_TEXT, size=13, expand=True),
         ]),
     )
 
@@ -106,7 +108,7 @@ def timetable(page, token, can_edit, rerender, uid=None, teacher_name=None):
             except Exception as ex:
                 traceback.print_exc()
                 status.color = RED
-                status.value = f"Could not add: {str(ex)[:150]}"
+                status.value = f"Could not add: {friendly(ex)}"
                 page.update()
                 return
             rerender("Timetable")
@@ -275,9 +277,10 @@ def fees_staff(page, token, rerender):
                                "amount": amount, "paid": False}, token)
         except Exception as ex:
             status.color = RED
-            status.value = f"Could not save: {ex}"
+            status.value = f"Could not save: {friendly(ex)}"
             page.update()
             return
+        toast(page, "Fee saved")
         rerender("Fees")
 
     out.append(card(
@@ -294,6 +297,7 @@ def fees_staff(page, token, rerender):
                     "paid": not paid,
                     "paid_on": None if paid else datetime.date.today().isoformat(),
                 }, token)
+                toast(page, "Fee updated")
             except Exception:
                 traceback.print_exc()
             rerender("Fees")
@@ -350,7 +354,7 @@ def attendance_staff(page, token, rerender):
     classes = sorted({s["class_name"] for s in students if s.get("class_name")})
     if not classes:
         out.append(card(section_title("Attendance"),
-                        ft.Text("No student has a class yet. Set class_name in Supabase profiles.",
+                        ft.Text("No student has a class yet. Ask the admin to assign a class.",
                                 color=MUTED)))
         return out
 
@@ -462,7 +466,7 @@ def videos(page, token, can_post, rerender):
             if not f.path:
                 picked["path"] = None
                 status.color = RED
-                status.value = "The browser preview can't send files. Test uploads on the phone app."
+                status.value = "Uploads work in the Android app. Open it on your phone to upload."
                 page.update()
                 return
             picked["path"] = f.path
@@ -505,9 +509,10 @@ def videos(page, token, can_post, rerender):
             except Exception as ex:
                 traceback.print_exc()
                 status.color = RED
-                status.value = f"Upload failed: {str(ex)[:200]}"
+                status.value = f"Upload failed: {friendly(ex)}"
                 page.update()
                 return
+            toast(page, "Video uploaded")
             rerender("Videos")
 
         out.append(card(
@@ -540,7 +545,7 @@ def videos(page, token, can_post, rerender):
                 traceback.print_exc()
                 if can_post:
                     status.color = RED
-                    status.value = f"Delete failed: {str(ex)[:150]}"
+                    status.value = f"Delete failed: {friendly(ex)}"
                     page.update()
                     return
             rerender("Videos")
@@ -549,7 +554,7 @@ def videos(page, token, can_post, rerender):
                                  tooltip="Play", on_click=open_video)]
         if can_post:
             buttons.append(ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED,
-                                         tooltip="Delete", on_click=delete))
+                                         tooltip="Delete", on_click=lambda e, vid=v["id"]: confirm(page, "Delete this video?", "Students will no longer see it.", lambda: delete(e, vid))))
         items.append(_row(ft.Icons.VIDEO_LIBRARY, ACCENT, v["title"], v.get("subject") or "",
                           trailing=ft.Row(buttons, spacing=0)))
     out.append(card(section_title("Videos"),

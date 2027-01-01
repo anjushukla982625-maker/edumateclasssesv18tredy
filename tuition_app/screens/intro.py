@@ -2,7 +2,7 @@
 import datetime
 import flet as ft
 from services import db
-from screens.theme import empty_state, current_bg, BG, TEXT, MUTED, ACCENT, RED, FIELD, anim_box, reveal, play
+from screens.theme import empty_state, current_bg, TEXT, MUTED, ACCENT, FIELD, anim_box, reveal, play
 
 
 def _todays_classes(session):
@@ -41,6 +41,10 @@ def welcome_view(page, session, on_done):
     else:
         info_text = ""
 
+    # The user's photo slides up first, then the welcome text.
+    from screens.theme import avatar_widget
+    from screens.student import _avatar_url
+    avatar_box = anim_box(avatar_widget(_avatar_url(session), 96), dy=0.5, opacity=0)
     hello = anim_box(ft.Text("Welcome back", size=16, color=ACCENT), opacity=0)
     name_box = anim_box(
         ft.Text(session["name"], size=34, weight=ft.FontWeight.BOLD, color=TEXT,
@@ -74,7 +78,7 @@ def welcome_view(page, session, on_done):
     )
 
     page.add(ft.Container(
-        content=ft.Column([hello, name_box, info_box, today_box],
+        content=ft.Column([avatar_box, hello, name_box, info_box, today_box],
                           horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=10),
         alignment=ft.alignment.center,
         padding=ft.padding.only(top=30),
@@ -82,6 +86,7 @@ def welcome_view(page, session, on_done):
     page.update()
 
     play(page, [
+        (0.1, reveal(avatar_box, opacity=1.0)),
         (0.3, reveal(name_box)),
         (0.5, reveal(hello, opacity=1.0)),
         (0.5, reveal(info_box, opacity=1.0)),

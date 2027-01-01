@@ -6,8 +6,9 @@ import traceback
 import uuid
 
 import flet as ft
+from services.messages import friendly
 
-from screens.theme import TEXT, MUTED, ACCENT, RED, field, primary_button, card, section_title
+from screens.theme import ACCENT, RED, BG, CARD, FIELD, TEXT, MUTED, BORDER, primary_button, _once, toast, confirm, loading
 from services import api, db
 
 LETTERS = ["a", "b", "c", "d"]
@@ -27,6 +28,63 @@ TYPE_HEADING = {
     "match": "MATCH THE FOLLOWING",
     "true_false": "TRUE OR FALSE",
 }
+
+
+# ---- Question-paper look, built from the app's theme colours so it matches light and dark mode ----
+GF_PAGE = FIELD
+GF_CARD = CARD
+GF_TEXT = TEXT
+GF_MUTED = MUTED
+GF_LINE = BORDER
+GF_PURPLE = ACCENT
+
+
+def gf_root():
+    return ft.Container(
+        bgcolor=GF_PAGE, border_radius=12, padding=14,
+        content=ft.Column(spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+    )
+
+
+def gf_card(*controls):
+    """Question card with an accent edge on the left."""
+    return ft.Container(
+        content=ft.Column(list(controls), spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+        bgcolor=GF_CARD, border_radius=8,
+        border=ft.border.only(left=ft.BorderSide(6, GF_PURPLE)),
+        padding=ft.padding.only(left=22, right=18, top=18, bottom=18),
+        shadow=ft.BoxShadow(blur_radius=3, color="#14000000", offset=ft.Offset(0, 1)),
+    )
+
+def gf_title(text):
+    return ft.Text(text, size=16, weight=ft.FontWeight.BOLD, color=GF_TEXT)
+
+
+def gf_empty(text, icon):
+    return ft.Container(
+        content=ft.Column(
+            [ft.Icon(icon, size=36, color=GF_MUTED),
+             ft.Text(text, color=GF_MUTED, text_align=ft.TextAlign.CENTER)],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8),
+        padding=ft.padding.symmetric(vertical=20),
+        alignment=ft.alignment.center,
+    )
+
+
+def gf_field(label, **kw):
+    return ft.TextField(label=label, color=GF_TEXT, bgcolor=GF_CARD,
+                        label_style=ft.TextStyle(color=GF_MUTED), border_color=GF_LINE,
+                        focused_border_color=GF_PURPLE, border_radius=6, **kw)
+
+
+def gf_dropdown(label=None, **kw):
+    return ft.Dropdown(label=label, color=GF_TEXT, bgcolor=GF_CARD,
+                       label_style=ft.TextStyle(color=GF_MUTED), border_color=GF_LINE,
+                       focused_border_color=GF_PURPLE, border_radius=6, **kw)
+
+
+def gf_button(text, on_click, icon=None):
+    return primary_button(text, on_click, icon=icon, color=GF_PURPLE)
 
 
 def _marks(value):
@@ -53,7 +111,7 @@ def _fmt(n):
     return f"{float(n):g}"
 
 
-def _say(page, label, text, color=MUTED):
+def _say(page, label, text, color=GF_MUTED):
     label.value = text
     label.color = color
     page.update()
@@ -63,20 +121,20 @@ def _say(page, label, text, color=MUTED):
 # TEACHER
 # =====================================================================
 def teacher_tests(page, token, show):
-    root = ft.Column(spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
-    status = ft.Text(color=MUTED)
+    root = gf_root()
+    status = ft.Text(color=GF_MUTED)
     list_box = ft.Column(spacing=10)
 
     # ---- create-test form ----
-    title_f = field("Test title")
-    subject_f = field("Subject, e.g. Physics")
-    class_f = field("Class (leave empty for all classes)")
-    total_f = field("Total marks, e.g. 20 or 10.5", keyboard_type=ft.KeyboardType.NUMBER)
-    minutes_f = field("Time limit in minutes", keyboard_type=ft.KeyboardType.NUMBER)
+    title_f = gf_field("Test title")
+    subject_f = gf_field("Subject, e.g. Physics")
+    class_f = gf_field("Class (leave empty for all classes)")
+    total_f = gf_field("Total marks, e.g. 20 or 10.5", keyboard_type=ft.KeyboardType.NUMBER)
+    minutes_f = gf_field("Time limit in minutes", keyboard_type=ft.KeyboardType.NUMBER)
     cheat_on = ft.Switch(label="Check for cheating", value=True)
-    flag_f = field("Flag after how many exits", keyboard_type=ft.KeyboardType.NUMBER)
+    flag_f = gf_field("Flag after how many exits", keyboard_type=ft.KeyboardType.NUMBER)
     flag_f.value = "1"
-    auto_f = field("Auto-submit after how many exits", keyboard_type=ft.KeyboardType.NUMBER)
+    auto_f = gf_field("Auto-submit after how many exits", keyboard_type=ft.KeyboardType.NUMBER)
     auto_f.value = "2"
 
     def create(e):
@@ -99,78 +157,106 @@ def teacher_tests(page, token, show):
                            cheating={"enabled": bool(cheat_on.value), "flag_after": flag,
                                      "auto_submit_after": auto})
         except api.ApiError as ex:
-            return _say(page, status, str(ex), RED)
+            return _say(page, status, friendly(ex), RED)
+        toast(page, "Test created. Now add the questions.")
         show_builder(res["id"], title_f.value.strip())
 
-    create_card = card(
-        section_title("Create a test"),
+    create_card = gf_card(
+        gf_title("Create a test"),
         title_f, subject_f, class_f, total_f, minutes_f,
-        section_title("Cheating check"),
+        gf_title("Cheating check"),
         cheat_on, flag_f, auto_f,
         ft.Text("Exit = the student leaves the test screen. Flagged tests are marked for you to review. "
-                "Students are never told.", color=MUTED, size=12),
-        primary_button("Create test", create, icon=ft.Icons.ADD),
+                "Students are never told.", color=GF_MUTED, size=12),
+        gf_button("Create test", create, icon=ft.Icons.ADD),
     )
 
     # ---- test list ----
+    def archive(test_id, make):
+        try:
+            api.call("archive-test", token, test_id=test_id, archive=make)
+            status.color, status.value = ACCENT, (
+                "Archived. Students can't see it." if make else "Restored. Publish it again to show it to students.")
+        except api.ApiError as ex:
+            status.color, status.value = RED, friendly(ex)
+        load_list()
+
+    def delete_test(test_id):
+        try:
+            api.call("delete-test", token, test_id=test_id)
+            status.color, status.value = ACCENT, "Test deleted."
+        except api.ApiError as ex:
+            status.color, status.value = RED, friendly(ex)
+        load_list()
+
     def publish(test_id, make_public):
         try:
             api.call("publish-test", token, test_id=test_id, publish=make_public)
             status.color, status.value = ACCENT, ("Published." if make_public else "Unpublished.")
         except api.ApiError as ex:
-            status.color, status.value = RED, str(ex)
+            status.color, status.value = RED, friendly(ex)
         load_list()
 
     def load_list():
+        list_box.controls = [loading(color=GF_MUTED)]
+        page.update()
         list_box.controls.clear()
         try:
             tests = api.call("list-tests", token).get("tests", [])
         except api.ApiError as ex:
-            list_box.controls.append(ft.Text(str(ex), color=RED))
+            list_box.controls.append(ft.Text(friendly(ex), color=RED))
             page.update()
             return
         if not tests:
-            list_box.controls.append(ft.Text("No tests yet. Create one above.", color=MUTED))
+            list_box.controls.append(gf_empty("No tests yet. Create one above.", ft.Icons.QUIZ))
         for t in tests:
             where = t.get("class_name") or "All classes"
-            state = "Published" if t.get("published") else "Draft"
-            list_box.controls.append(card(
-                ft.Text(t["title"], weight=ft.FontWeight.BOLD, color=TEXT),
+            state = ("Archived" if t.get("archived") else
+                     "Published" if t.get("published") else "Draft")
+            list_box.controls.append(gf_card(
+                ft.Text(t["title"], weight=ft.FontWeight.BOLD, color=GF_TEXT),
                 ft.Text(f"{t.get('subject') or 'No subject'} · {where} · {_fmt(t['total_marks'])} marks · "
-                        f"{t['time_limit_minutes']} min · {state}", color=MUTED, size=13),
+                        f"{t['time_limit_minutes']} min · {state}", color=GF_MUTED, size=13),
                 ft.Row([
                     ft.OutlinedButton("Questions", on_click=lambda e, x=t: show_builder(x["id"], x["title"])),
                     ft.OutlinedButton("Results", on_click=lambda e, x=t: show_results(x["id"], x["title"])),
+                    ft.OutlinedButton("Restore" if t.get("archived") else "Archive",
+                                      on_click=lambda e, x=t: archive(x["id"], not x.get("archived"))),
+                    ft.OutlinedButton("Delete", icon=ft.Icons.DELETE_OUTLINE,
+                                      on_click=lambda e, x=t: confirm(page, "Delete this test?",
+                                          "Only tests nobody has taken can be deleted. This cannot be undone.",
+                                          lambda: delete_test(x["id"]))),
                 ], wrap=True, spacing=8),
-                primary_button("Unpublish" if t.get("published") else "Publish",
+                gf_button("Unpublish" if t.get("published") else "Publish",
                                lambda e, x=t: publish(x["id"], not x.get("published")),
                                icon=ft.Icons.PUBLIC),
             ))
         page.update()
 
     def show_list():
-        root.controls = [status, create_card, ft.Text("Your tests", size=18, weight=ft.FontWeight.BOLD, color=TEXT), list_box]
+        root.content.controls = [status, create_card, ft.Text("Your tests", size=18, weight=ft.FontWeight.BOLD, color=GF_TEXT), list_box]
         load_list()
         page.update()
 
     # ---- question builder ----
     def show_builder(test_id, title):
         q_list = ft.Column(spacing=8)
-        b_status = ft.Text(color=MUTED)
-        type_dd = ft.Dropdown(label="Question type", value="mcq",
+        b_status = ft.Text(color=GF_MUTED)
+        type_dd = gf_dropdown(label="Question type", width=230, value="mcq",
                               options=[ft.dropdown.Option(key=k, text=v) for k, v in TYPE_OPTIONS])
-        prompt_f = field("Question")
-        marks_f = field("Marks, e.g. 1 or 2.5", keyboard_type=ft.KeyboardType.NUMBER)
-        opt_fs = [field(f"Option {l.upper()}") for l in LETTERS]
-        answer_dd = ft.Dropdown(label="Correct option",
+        prompt_f = gf_field("Question", border=ft.InputBorder.UNDERLINE)
+        marks_f = gf_field("Marks, e.g. 1 or 2.5", keyboard_type=ft.KeyboardType.NUMBER)
+        opt_fs = [gf_field(f"Option {l.upper()}") for l in LETTERS]
+        answer_dd = gf_dropdown(label="Correct option",
                                 options=[ft.dropdown.Option(key=l, text=l.upper()) for l in LETTERS])
-        tf_dd = ft.Dropdown(label="Correct answer", options=[
+        tf_dd = gf_dropdown(label="Correct answer", options=[
             ft.dropdown.Option(key="true", text="True"), ft.dropdown.Option(key="false", text="False")])
-        accepted_f = field("Accepted answers, separated by /  (e.g. water / H2O)")
-        points_f = field("Marking points for the AI, e.g. mentions water and sunlight")
-        left_fs = [field(f"Left item {i + 1}") for i in range(3)]
-        right_fs = [field(f"Matching item {i + 1}") for i in range(3)]
+        accepted_f = gf_field("Accepted answers, separated by /  (e.g. water / H2O)")
+        points_f = gf_field("Marking points for the AI, e.g. mentions water and sunlight")
+        left_fs = [gf_field(f"Left item {i + 1}") for i in range(3)]
+        right_fs = [gf_field(f"Matching item {i + 1}") for i in range(3)]
         shuffle_sw = ft.Switch(label="Shuffle options for each student", value=True)
+        required_sw = ft.Switch(label="Required", value=True)
 
         mcq_box = ft.Column([*opt_fs, answer_dd], spacing=8)
         tf_box = ft.Column([tf_dd], spacing=8, visible=False)
@@ -183,8 +269,8 @@ def teacher_tests(page, token, show):
             if len(left_fs) >= 10:
                 return _say(page, b_status, "A question can have up to 10 pairs.", RED)
             n = len(left_fs) + 1
-            left_fs.append(field(f"Left item {n}"))
-            right_fs.append(field(f"Matching item {n}"))
+            left_fs.append(gf_field(f"Left item {n}"))
+            right_fs.append(gf_field(f"Matching item {n}"))
             match_box.controls.insert(len(match_box.controls) - 1,
                                       ft.Column([left_fs[-1], right_fs[-1]], spacing=6))
             page.update()
@@ -211,7 +297,7 @@ def teacher_tests(page, token, show):
             if marks is None:
                 return _say(page, b_status, "Marks must be a number, like 1 or 2.5.", RED)
             payload = {"test_id": test_id, "question_type": qtype, "prompt": prompt,
-                       "marks": marks, "shuffle_options": bool(shuffle_sw.value)}
+                       "marks": marks, "shuffle_options": bool(shuffle_sw.value), "required": bool(required_sw.value)}
             if qtype == "mcq":
                 payload["options"] = [f.value.strip() for f in opt_fs]
                 if not answer_dd.value:
@@ -231,105 +317,140 @@ def teacher_tests(page, token, show):
                 pairs = [(l, r) for l, r in pairs if l or r]
                 payload["left"] = [l for l, _ in pairs]
                 payload["right"] = [r for _, r in pairs]
+            _say(page, b_status, "Saving...", GF_MUTED)
             try:
                 api.call("add-test-question", token, **payload)
             except api.ApiError as ex:
-                return _say(page, b_status, str(ex), RED)
+                return _say(page, b_status, friendly(ex), RED)
             prompt_f.value = marks_f.value = accepted_f.value = points_f.value = ""
             for f in opt_fs + left_fs + right_fs:
                 f.value = ""
             answer_dd.value = tf_dd.value = None
             _say(page, b_status, "Question saved.", ACCENT)
+            toast(page, "Question saved")
             load_questions()
 
         def delete_question(qid):
             try:
                 api.call("delete-test-question", token, question_id=qid)
             except api.ApiError as ex:
-                _say(page, b_status, str(ex), RED)
+                _say(page, b_status, friendly(ex), RED)
                 return
             load_questions()
 
+        def duplicate(q):
+            type_dd.value = q["question_type"]
+            prompt_f.value = q["prompt"]
+            marks_f.value = _fmt(q["marks"])
+            shuffle_sw.value = bool(q.get("shuffle_options", True))
+            required_sw.value = bool(q.get("required", True))
+            if q["question_type"] == "mcq":
+                for f, text in zip(opt_fs, q["options"]):
+                    f.value = text
+                answer_dd.value = q.get("answer_raw")
+            elif q["question_type"] == "true_false":
+                tf_dd.value = q.get("answer_raw")
+            elif q["question_type"] in ("fill_blank", "short"):
+                accepted_f.value = " / ".join(q.get("accepted") or [])
+                points_f.value = q.get("marking_points") or ""
+            elif q["question_type"] == "match":
+                for i, (l, r) in enumerate(zip(q["options"]["left"], q["options"]["right"])):
+                    left_fs[i].value, right_fs[i].value = l, r
+            on_type()
+            toast(page, "Copied into the form. Change it and save.")
+
         def load_questions():
+            q_list.controls = [loading(color=GF_MUTED)]
+            page.update()
             q_list.controls.clear()
             try:
                 qs = api.call("list-test-questions", token, test_id=test_id).get("questions", [])
             except api.ApiError as ex:
-                q_list.controls.append(ft.Text(str(ex), color=RED))
+                q_list.controls.append(ft.Text(friendly(ex), color=RED))
                 page.update()
                 return
             total_used = sum(q["marks"] for q in qs)
             if not qs:
-                q_list.controls.append(ft.Text("No questions yet.", color=MUTED))
+                q_list.controls.append(gf_empty("No questions yet. Add the first one below.", ft.Icons.HELP_OUTLINE))
             for i, q in enumerate(qs, 1):
-                q_list.controls.append(card(
-                    ft.Text(f"{i}. {q['prompt']}", weight=ft.FontWeight.BOLD, color=TEXT),
+                q_list.controls.append(gf_card(
+                    ft.Text(f"{i}. {q['prompt']}", weight=ft.FontWeight.BOLD, color=GF_TEXT),
                     ft.Text(f"{TYPE_LABEL.get(q['question_type'], '')} · {_fmt(q['marks'])} marks · "
-                            f"Answer: {q.get('answer_text') or '-'}", color=MUTED, size=13),
-                    ft.TextButton("Delete", icon=ft.Icons.DELETE_OUTLINE,
-                                  on_click=lambda e, x=q["id"]: delete_question(x)),
+                            f"Answer: {q.get('answer_text') or '-'} · {'Required' if q.get('required', True) else 'Optional'}", color=GF_MUTED, size=13),
+                    ft.IconButton(icon=ft.Icons.CONTENT_COPY, tooltip="Duplicate", on_click=lambda e, x=q: duplicate(x)),
+                    ft.IconButton(icon=ft.Icons.DELETE_OUTLINE, tooltip="Delete question",
+                                  on_click=lambda e, x=q["id"]: confirm(page, "Delete this question?", "This cannot be undone.", lambda: delete_question(x))),
                 ))
-            q_list.controls.insert(0, ft.Text(f"Marks added: {_fmt(total_used)}", color=MUTED, size=13))
+            q_list.controls.insert(0, ft.Text(f"Marks added: {_fmt(total_used)}", color=GF_MUTED, size=13))
             page.update()
 
         def publish_now(e):
             try:
                 api.call("publish-test", token, test_id=test_id, publish=True)
                 _say(page, b_status, "Test published. Students can see it now.", ACCENT)
+                toast(page, "Test published")
             except api.ApiError as ex:
-                _say(page, b_status, str(ex), RED)
+                _say(page, b_status, friendly(ex), RED)
 
-        root.controls = [
+        root.content.controls = [
             ft.Row([ft.TextButton("Back to tests", icon=ft.Icons.ARROW_BACK, on_click=lambda e: show_list())]),
-            ft.Text(title, size=20, weight=ft.FontWeight.BOLD, color=TEXT),
-            card(section_title("Questions"), q_list),
-            card(section_title("Add a question"),
-                 type_dd, prompt_f, marks_f, mcq_box, tf_box, text_box, points_box, match_box,
-                 shuffle_sw, b_status,
-                 primary_button("Save question", save_question, icon=ft.Icons.ADD)),
-            primary_button("Publish test", publish_now, icon=ft.Icons.PUBLIC),
+            ft.Container(content=ft.Text(title, size=22, weight=ft.FontWeight.BOLD, color=GF_TEXT), bgcolor=GF_CARD, border_radius=8, border=ft.border.only(top=ft.BorderSide(8, GF_PURPLE)), padding=ft.padding.only(left=20, right=20, top=20, bottom=20)),
+            gf_card(gf_title("Questions"), q_list),
+            gf_card(gf_title("Add a question"),
+                 ft.Row([ft.Container(prompt_f, expand=True), type_dd], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START), marks_f, mcq_box, tf_box, text_box, points_box, match_box,
+                 shuffle_sw, required_sw, b_status,
+                 gf_button("Save question", save_question, icon=ft.Icons.ADD)),
+            gf_button("Publish test", publish_now, icon=ft.Icons.PUBLIC),
         ]
+        toolbar = ft.Row([
+            ft.IconButton(ft.Icons.ADD, tooltip="Add question", on_click=lambda e: prompt_f.focus()),
+            ft.IconButton(ft.Icons.TEXT_FIELDS, tooltip="Question text", on_click=lambda e: prompt_f.focus()),
+            ft.IconButton(ft.Icons.REFRESH, tooltip="Refresh questions", on_click=lambda e: load_questions()),
+        ], spacing=4)
+        root.content.controls.insert(2, ft.Container(
+            content=toolbar, bgcolor=GF_CARD, border_radius=8,
+            border=ft.border.all(1, GF_LINE), padding=4))
         load_questions()
         page.update()
 
     # ---- results with flags ----
     def show_review(test_id, title):
         box = ft.Column(spacing=8)
-        note = ft.Text(color=MUTED)
+        note = ft.Text(color=GF_MUTED)
 
         def save(r, value):
             try:
                 api.call("mark-test-answer", token, attempt_id=r["attempt_id"],
                          question_id=r["question_id"], earned=value)
             except api.ApiError as ex:
-                return _say(page, note, str(ex), RED)
+                return _say(page, note, friendly(ex), RED)
             show_review(test_id, title)
 
         try:
             rows = api.call("list-test-answers", token, test_id=test_id)["answers"]
         except api.ApiError as ex:
             rows = []
-            note.value, note.color = str(ex), RED
+            note.value, note.color = friendly(ex), RED
         for r in rows:
-            marks_f = field("Other marks")
-            box.controls.append(card(
-                ft.Text(f"{r['name']}: {r['question_prompt']}", weight=ft.FontWeight.BOLD, color=TEXT),
-                ft.Text(f"Student: {r['your_answer']}", color=TEXT),
-                ft.Text(f"Expected: {r['correct_answer']}", color=MUTED),
+            marks_f = gf_field("Other marks")
+            box.controls.append(gf_card(
+                ft.Text(f"{r['name']}: {r['question_prompt']}", weight=ft.FontWeight.BOLD, color=GF_TEXT),
+                ft.Text(f"Student: {r['your_answer']}", color=GF_TEXT),
+                ft.Text(f"Expected: {r['correct_answer']}", color=GF_MUTED),
                 ft.Text(("NEEDS YOUR CHECK. " if r["needs_review"] else "")
                         + f"Given {_fmt(r['earned'])} / {_fmt(r['marks'])}. {r.get('feedback') or ''}", color=ACCENT),
                 ft.Row([
-                    ft.OutlinedButton("Full marks", on_click=lambda e, x=r: save(x, x["marks"])),
-                    ft.OutlinedButton("Zero", on_click=lambda e, x=r: save(x, 0)),
+                    ft.OutlinedButton("Full marks", on_click=_once(lambda e, x=r: save(x, x["marks"]))),
+                    ft.OutlinedButton("Zero", on_click=_once(lambda e, x=r: save(x, 0))),
                 ], wrap=True),
                 marks_f,
                 ft.TextButton("Save these marks", on_click=lambda e, x=r, f=marks_f: save(x, f.value)),
             ))
-        root.controls = [
+        root.content.controls = [
             ft.Row([ft.TextButton("Back to results", icon=ft.Icons.ARROW_BACK,
                                   on_click=lambda e: show_results(test_id, title))]),
             note,
-            box if rows else ft.Text("No short answers to check.", color=MUTED),
+            box if rows else gf_empty("No short answers to check.", ft.Icons.FACT_CHECK),
         ]
         page.update()
 
@@ -347,26 +468,26 @@ def teacher_tests(page, token, show):
         except Exception as ex:
             traceback.print_exc()
             scores, names = [], {}
-            box.controls.append(ft.Text(f"Could not load results: {str(ex)[:150]}", color=RED))
+            box.controls.append(ft.Text(f"Could not load results: {friendly(ex)}", color=RED))
         if not scores and not box.controls:
-            box.controls.append(ft.Text("No attempts yet.", color=MUTED))
+            box.controls.append(gf_empty("No attempts yet.", ft.Icons.PEOPLE_OUTLINE))
         for s in scores:
             flags = []
             if s.get("flagged"):
                 flags.append("Possible cheating")
             if s.get("auto_submitted"):
                 flags.append("Auto-submitted after exits")
-            box.controls.append(card(
-                ft.Text(names.get(s["user_id"], "Student"), weight=ft.FontWeight.BOLD, color=TEXT),
+            box.controls.append(gf_card(
+                ft.Text(names.get(s["user_id"], "Student"), weight=ft.FontWeight.BOLD, color=GF_TEXT),
                 ft.Text(f"Score {_fmt(s['score'])} / {_fmt(s['total'])} · Exits: {s.get('exit_count', 0)}",
-                        color=TEXT),
-                ft.Text(" · ".join(flags) if flags else "No flags", color=RED if flags else MUTED,
+                        color=GF_TEXT),
+                ft.Text(" · ".join(flags) if flags else "No flags", color=RED if flags else GF_MUTED,
                         weight=ft.FontWeight.BOLD if flags else None),
             ))
-        root.controls = [
+        root.content.controls = [
             ft.Row([ft.TextButton("Back to tests", icon=ft.Icons.ARROW_BACK, on_click=lambda e: show_list())]),
-            ft.Text(f"Results: {title}", size=20, weight=ft.FontWeight.BOLD, color=TEXT),
-            primary_button("Check short answers", lambda e: show_review(test_id, title), icon=ft.Icons.EDIT),
+            ft.Text(f"Results: {title}", size=20, weight=ft.FontWeight.BOLD, color=GF_TEXT),
+            gf_button("Check short answers", lambda e: show_review(test_id, title), icon=ft.Icons.EDIT),
             box,
         ]
         page.update()
@@ -379,27 +500,29 @@ def teacher_tests(page, token, show):
 # STUDENT
 # =====================================================================
 def student_tests(page, token, session, show):
-    root = ft.Column(spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
-    status = ft.Text(color=MUTED)
+    root = gf_root()
+    status = ft.Text(color=GF_MUTED)
 
     def show_list():
-        items = [ft.Text("Tests", size=20, weight=ft.FontWeight.BOLD, color=TEXT), status]
+        root.content.controls = [loading(color=GF_MUTED)]
+        page.update()
+        items = [ft.Text("Tests", size=20, weight=ft.FontWeight.BOLD, color=GF_TEXT), status]
         try:
             tests = api.call("list-tests", token).get("tests", [])
         except api.ApiError as ex:
-            items.append(ft.Text(str(ex), color=RED))
+            items.append(ft.Text(friendly(ex), color=RED))
             tests = []
         if not tests:
-            items.append(ft.Text("No tests available right now.", color=MUTED))
+            items.append(gf_empty("No tests available right now.", ft.Icons.QUIZ))
         for t in tests:
-            items.append(card(
-                ft.Text(t["title"], weight=ft.FontWeight.BOLD, color=TEXT),
+            items.append(gf_card(
+                ft.Text(t["title"], weight=ft.FontWeight.BOLD, color=GF_TEXT),
                 ft.Text(f"{t.get('subject') or ''} · {_fmt(t['total_marks'])} marks · "
-                        f"{t['time_limit_minutes']} minutes", color=MUTED, size=13),
+                        f"{t['time_limit_minutes']} minutes", color=GF_MUTED, size=13),
                 ft.Text("Completed", color=ACCENT) if t.get("done") else
-                primary_button("Start test", lambda e, x=t: start(x), icon=ft.Icons.PLAY_ARROW),
+                gf_button("Start test", lambda e, x=t: start(x), icon=ft.Icons.PLAY_ARROW),
             ))
-        root.controls = items
+        root.content.controls = items
         page.update()
 
     def start(t):
@@ -409,9 +532,9 @@ def student_tests(page, token, session, show):
         try:
             data = api.call("start-test", token, test_id=t["id"], attempt_id=attempt_id)
         except api.ApiError as ex:
-            _say(page, status, str(ex), RED)
+            _say(page, status, friendly(ex), RED)
             return
-        root.controls = run_test(page, token, data["test"], data["questions"], attempt_id, show_list)
+        root.content.controls = run_test(page, token, data["test"], data["questions"], attempt_id, show_list)
         page.update()
 
     show_list()
@@ -424,7 +547,7 @@ def _answer_input(page, q, answers, key):
         return ft.RadioGroup(
             on_change=lambda e: answers.__setitem__(key, e.control.value),
             content=ft.Column([
-                ft.Radio(value=l, label=f"{l.upper()}) {opt}", label_style=ft.TextStyle(color=TEXT))
+                ft.Radio(value=l, label=f"{l.upper()}) {opt}", label_style=ft.TextStyle(color=GF_TEXT))
                 for l, opt in zip(LETTERS, q["options"])
             ]),
         )
@@ -432,8 +555,8 @@ def _answer_input(page, q, answers, key):
         return ft.RadioGroup(
             on_change=lambda e: answers.__setitem__(key, e.control.value),
             content=ft.Row([
-                ft.Radio(value="true", label="True", label_style=ft.TextStyle(color=TEXT)),
-                ft.Radio(value="false", label="False", label_style=ft.TextStyle(color=TEXT)),
+                ft.Radio(value="true", label="True", label_style=ft.TextStyle(color=GF_TEXT)),
+                ft.Radio(value="false", label="False", label_style=ft.TextStyle(color=GF_TEXT)),
             ]),
         )
     if qtype == "match":
@@ -441,8 +564,8 @@ def _answer_input(page, q, answers, key):
         pairs = answers.setdefault(key, {})
         for i, left in enumerate(q["left"]):
             rows.append(ft.Column([
-                ft.Text(left, color=TEXT),
-                ft.Dropdown(
+                ft.Text(left, color=GF_TEXT),
+                gf_dropdown(
                     label="Choose the match",
                     options=[ft.dropdown.Option(key=r, text=r) for r in q["right"]],
                     on_change=lambda e, idx=str(i): pairs.__setitem__(idx, e.control.value),
@@ -450,7 +573,7 @@ def _answer_input(page, q, answers, key):
             ], spacing=4))
         return ft.Column(rows, spacing=10)
     # fill_blank or short answer: no copy, paste or selection inside the box
-    return field("Your answer", enable_interactive_selection=False,
+    return gf_field("Your answer", enable_interactive_selection=False,
                  multiline=(qtype == "short"), min_lines=(3 if qtype == "short" else 1),
                  on_change=lambda e: answers.__setitem__(key, e.control.value))
 
@@ -459,18 +582,18 @@ def _result_view(res, back):
     items = [
         ft.Text(f"YOUR SCORE: {_fmt(res['score'])} / {_fmt(res['total'])}", size=22,
                 weight=ft.FontWeight.BOLD, color=ACCENT),
-        section_title("ANSWER REVIEW"),
+        gf_title("ANSWER REVIEW"),
     ]
     for i, r in enumerate(res.get("review", []), 1):
-        items.append(card(
-            ft.Text(f"{i}. {r['question']}", weight=ft.FontWeight.BOLD, color=TEXT),
+        items.append(gf_card(
+            ft.Text(f"{i}. {r['question']}", weight=ft.FontWeight.BOLD, color=GF_TEXT),
             ft.Text(f"{'Correct' if r['right'] else 'Wrong'} · {_fmt(r['earned'])} / {_fmt(r['marks'])} marks",
                     color=ACCENT if r["right"] else RED, weight=ft.FontWeight.BOLD),
-            ft.Text(f"Your answer: {r['your'] or 'not answered'}", color=TEXT),
-            ft.Text(f"Correct answer: {r['correct']}", color=MUTED),
-            *([ft.Text(r["feedback"], color=MUTED, size=13)] if r.get("feedback") else []),
+            ft.Text(f"Your answer: {r['your'] or 'not answered'}", color=GF_TEXT),
+            ft.Text(f"Correct answer: {r['correct']}", color=GF_MUTED),
+            *([ft.Text(r["feedback"], color=GF_MUTED, size=13)] if r.get("feedback") else []),
         ))
-    items.append(primary_button("Back to tests", lambda e: back(), icon=ft.Icons.ARROW_BACK))
+    items.append(gf_button("Back to tests", lambda e: back(), icon=ft.Icons.ARROW_BACK))
     return items
 
 
@@ -480,21 +603,21 @@ def run_test(page, token, test, questions, attempt_id, back):
     timer = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=ACCENT)
     result_box = ft.Column(spacing=10)
     seconds = int(test["time_limit_minutes"]) * 60
-    submit_btn = primary_button("Submit answers", lambda e: finish(False), icon=ft.Icons.CHECK)
+    submit_btn = gf_button("Submit answers", lambda e: check_then_finish(), icon=ft.Icons.CHECK)
 
     body = [
-        ft.Text("ANSWER THE FOLLOWING QUESTIONS", weight=ft.FontWeight.BOLD, size=18, color=TEXT),
-        ft.Text(test["title"], color=MUTED),
+        ft.Text("ANSWER THE FOLLOWING QUESTIONS", weight=ft.FontWeight.BOLD, size=18, color=GF_TEXT),
+        ft.Text(test["title"], color=GF_MUTED),
         timer,
     ]
     last_type = None
     for n, q in enumerate(questions, 1):
         if q["question_type"] != last_type:
-            body.append(section_title(TYPE_HEADING.get(q["question_type"], "QUESTIONS")))
+            body.append(gf_title(TYPE_HEADING.get(q["question_type"], "QUESTIONS")))
             last_type = q["question_type"]
-        body.append(card(
-            ft.Text(f"{n}. {q['prompt']}", weight=ft.FontWeight.BOLD, color=TEXT),
-            ft.Text(f"({_fmt(q['marks'])} marks)", color=MUTED, size=13),
+        body.append(gf_card(
+            ft.Text(f"{n}. {q['prompt']}{' *' if q.get('required', True) else ''}", weight=ft.FontWeight.BOLD, color=GF_TEXT),
+            ft.Text(f"({_fmt(q['marks'])} marks)", color=GF_MUTED, size=13),
             _answer_input(page, q, answers, str(q["id"])),
         ))
     body += [submit_btn, result_box]
@@ -525,13 +648,13 @@ def run_test(page, token, test, questions, attempt_id, back):
         submit_btn.disabled = True
         if auto:
             ACTIVE.pop(token, None)
-            result_box.controls = [card(
+            result_box.controls = [gf_card(
                 ft.Text("TEST SUBMITTED", weight=ft.FontWeight.BOLD, size=18, color=ACCENT),
-                ft.Text("Your answers have been sent.", color=MUTED))]
+                ft.Text("Your answers have been sent.", color=GF_MUTED))]
             timer.value = ""
             page.update()
             return
-        result_box.controls = [ft.Text("Checking your answers...", color=MUTED)]
+        result_box.controls = [ft.Text("Checking your answers...", color=GF_MUTED)]
         page.update()
         try:
             res = api.call("submit-test-set", token, test_id=test["id"], attempt_id=attempt_id,
@@ -540,24 +663,51 @@ def run_test(page, token, test, questions, attempt_id, back):
             result_box.controls = _result_view(res, back)
             ACTIVE.pop(token, None)
         except api.ApiError as ex:
-            if "already taken" in str(ex):
+            if "already taken" in friendly(ex):
                 ACTIVE.pop(token, None)
-                result_box.controls = [ft.Text(str(ex), color=RED),
-                                       primary_button("Back to tests", lambda e: back())]
+                result_box.controls = [ft.Text(friendly(ex), color=RED),
+                                       gf_button("Back to tests", lambda e: back())]
                 page.update()
                 return
             state["done"] = False
             submit_btn.disabled = False
             page.on_app_lifecycle_state_change = on_lifecycle
-            result_box.controls = [ft.Text(f"Could not submit: {ex}. Your answers are kept. "
+            result_box.controls = [ft.Text(f"Could not submit: {friendly(ex)}. Your answers are kept. "
                                            "Tap Submit answers to try again.", color=RED)]
         page.update()
+
+    def check_then_finish():
+        missing = []
+        for n, q in enumerate(questions, 1):
+            if not q.get("required", True):
+                continue
+            a = answers.get(str(q["id"]))
+            if q["question_type"] == "match":
+                ok = isinstance(a, dict) and len(a) == len(q["left"])
+            else:
+                ok = bool(a)
+            if not ok:
+                missing.append(str(n))
+        if missing:
+            result_box.controls = [ft.Text("Please answer the required questions first: " + ", ".join(missing) + ".",
+                                           color=RED, weight=ft.FontWeight.BOLD)]
+            page.update()
+            return
+        finish(False)
 
     def tick():
         remaining = seconds
         while not state["done"] and ACTIVE.get(token) == attempt_id:
             m, s = divmod(max(remaining, 0), 60)
-            timer.value = f"Time left: {m:02d}:{s:02d}"
+            if remaining <= 60:
+                timer.value = f"Hurry! {s} seconds left"
+                timer.color = RED
+            elif remaining <= 300:
+                timer.value = f"Time left: {m:02d}:{s:02d}"
+                timer.color = RED
+            else:
+                timer.value = f"Time left: {m:02d}:{s:02d}"
+                timer.color = ACCENT
             try:
                 page.update()
             except Exception:

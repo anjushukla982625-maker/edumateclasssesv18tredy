@@ -6,6 +6,9 @@ import traceback
 import uuid
 from services import api
 import flet as ft
+from screens.theme import reveal_body
+from screens.theme import toast, confirm
+from services.messages import friendly
 from screens import test_sets
 from services import auth, db, storage
 from screens.theme import (retry_card, empty_state, current_bg, BG, TEXT, MUTED, RED, ACCENT, header, card, section_title,
@@ -28,7 +31,7 @@ STUDENT_SECTIONS = [
     ("Account", ft.Icons.PERSON),
 ]
 
-BROWSER_NO_PATH = ("The browser preview can't send files. "
+BROWSER_NO_PATH = ("Uploads work in the Android app. Open it on your phone to upload. "
                    "Test uploads on the phone app.")
 
 
@@ -46,13 +49,6 @@ def _when(ts):
     return (ts or "")[:16].replace("T", " ")
 
 
-def _is_correct(q, mine):
-    if q.get("question_type") == "short":
-        accepted = [a.strip().lower() for a in (q.get("answer_text") or "").split("/") if a.strip()]
-        return bool(mine) and mine.strip().lower() in accepted
-    return mine == q.get("answer")
-
-
 def student_view(page, session, on_logout):
     page.clean()
     page.bgcolor = current_bg()
@@ -61,6 +57,9 @@ def student_view(page, session, on_logout):
     body = card_grid()
     nav_holder = ft.Container()
     header_holder = ft.Container()
+    # Only tuition students get the Fees section.
+    sections = [s for s in STUDENT_SECTIONS
+                if not (s[0] == "Fees" and session.get("institution") != "tuition")]
 
     # ---------- Account fields ----------
     name_f = field("Your name", value=session["name"])
@@ -77,7 +76,7 @@ def student_view(page, session, on_logout):
 
     def refresh_header():
         header_holder.content = header(f"Welcome, {session['name']}", "Student",
-                                       lambda e: (current_test.update(id=None), test_sets.ACTIVE.pop(token, None), on_logout()), _avatar_url(session))
+                                       lambda e: confirm(page, "Log out?", ("Your test is still running. Logging out will end it." if token in test_sets.ACTIVE else "You will need to log in again to use the app."), lambda: (current_test.update(id=None), test_sets.ACTIVE.pop(token, None), on_logout()), yes_text="Log out"), _avatar_url(session))
 
     def on_pick(ev):
         if not ev.files:
@@ -115,7 +114,7 @@ def student_view(page, session, on_logout):
         except Exception as ex:
             traceback.print_exc()
             msg.color = RED
-            msg.value = f"Could not open the file: {str(ex)[:150]}"
+            msg.value = f"Could not open the file: {friendly(ex)}"
             page.update()
             return
         page.launch_url(url)
@@ -132,14 +131,14 @@ def student_view(page, session, on_logout):
         for p in shown:
             pdf_list.controls.append(primary_button(
                 p["title"], lambda e, i=p["id"], k=p["b2_key"]: open_pdf(i, k),
-                icon=ft.Icons.PICTURE_AS_PDF, color="#e05a00"))
+                icon=ft.Icons.PICTURE_AS_PDF))
 
     def load_pdfs():
         try:
             pdf_cache[:] = db.select("pdfs", "select=id,title,b2_key&order=created_at.desc", token)
         except Exception as ex:
             msg.color = RED
-            msg.value = f"Could not load files: {str(ex)[:150]}"
+            msg.value = f"Could not load files: {friendly(ex)}"
             pdf_cache[:] = []
         draw_pdfs()
 
@@ -165,7 +164,7 @@ def student_view(page, session, on_logout):
             qs = [q for q in qs if q["id"] not in done_ids]
         except Exception as ex:
             msg.color = RED
-            msg.value = f"Could not load tests: {str(ex)[:150]}"
+            msg.value = f"Could not load tests: {friendly(ex)}"
             page.update()
             return
         if not qs:
@@ -243,7 +242,7 @@ def student_view(page, session, on_logout):
                 traceback.print_exc()
                 state["busy"] = False
                 msg.color = RED
-                msg.value = (f"Could not save your score: {str(ex)[:150]}. "
+                msg.value = (f"Could not save your score: {friendly(ex)}. "
                              "Your answers are kept. Tap Retry save.")
                 retry_btn.visible = True
                 page.update()
@@ -271,29 +270,6 @@ def student_view(page, session, on_logout):
         page.update()
         threading.Thread(target=tick, daemon=True).start()
 
-    def tests_view():
-        history = ft.Column(spacing=6)
-        try:
-            rows = db.select("scores",
-                             f"select=score,total,taken_at&user_id=eq.{session['uid']}&order=taken_at.desc",
-                             token)
-            if not rows:
-                history.controls.append(empty_state("No tests taken yet.", ft.Icons.QUIZ))
-            for r in rows:
-                pct = round(100 * r["score"] / r["total"]) if r["total"] else 0
-                history.controls.append(ft.Text(
-                    f"{_when(r.get('taken_at'))}   {r['score']} / {r['total']}   ({pct}%)", color=TEXT))
-        except Exception as ex:
-            history.controls.append(ft.Text(f"Could not load history: {str(ex)[:150]}", color=RED))
-
-        return [
-            card(section_title("Tests"),
-                 ft.Text(f"You have {TEST_SECONDS // 60} minutes per test.", color=MUTED, size=12),
-                 primary_button("Start test", start_test, icon=ft.Icons.QUIZ),
-                 test_area),
-            card(section_title("My test history"), history,
-                 primary_button("Refresh", lambda e: show("Tests"), icon=ft.Icons.REFRESH)),
-        ]
 
     # ---------- Account ----------
     def save_profile(e):
@@ -312,7 +288,7 @@ def student_view(page, session, on_logout):
             except Exception as ex:
                 traceback.print_exc()
                 msg.color = RED
-                msg.value = f"Picture upload failed: {str(ex)[:200]}"
+                msg.value = f"Picture upload failed: {friendly(ex)}"
                 page.update()
                 return
 
@@ -322,7 +298,7 @@ def student_view(page, session, on_logout):
         except Exception as ex:
             traceback.print_exc()
             msg.color = RED
-            msg.value = f"Could not save profile: {str(ex)[:200]}"
+            msg.value = f"Could not save profile: {friendly(ex)}"
             page.update()
             return
 
@@ -357,9 +333,10 @@ def student_view(page, session, on_logout):
             new_f.value = ""
             msg.color = ACCENT
             msg.value = "Password changed."
+            toast(page, "Password changed")
         except Exception as ex:
             msg.color = RED
-            msg.value = str(ex)
+            msg.value = friendly(ex)
         page.update()
 
     def forgot(e):
@@ -393,7 +370,7 @@ def student_view(page, session, on_logout):
     # ---------- Section switching ----------
     builders = {
         "Notices": lambda: notices_view(page, token, session["uid"], False, show,
-                                        session.get("class_name")),
+                                        session.get("class_name"), session.get("institution")),
         "PDFs": pdfs_view,
         "Tests": lambda: test_sets.student_tests(page, token, session, show),
         "Timetable": lambda: batch2.timetable(page, token, False, show),
@@ -405,12 +382,13 @@ def student_view(page, session, on_logout):
     }
 
     def show(name):
+        page.client_storage.set("student_tab", name)
         if token in test_sets.ACTIVE:
             page.open(ft.SnackBar(ft.Text("Submit your test first.")))
             return
         msg.value = ""
         body.controls = [ft.ProgressRing(color=ACCENT)]
-        nav_holder.content = section_nav(STUDENT_SECTIONS, show, selected=name)
+        nav_holder.content = section_nav(sections, show, selected=name)
         db.failed = False
         page.update()
         try:
@@ -424,9 +402,11 @@ def student_view(page, session, on_logout):
                 controls = [retry_card("Offline: showing saved data where available.",
                                        lambda: show(name))] + list(controls)
         body.controls = list(controls) + [msg]
+        reveal_body(page, body)
         page.update()
         flush_reveals(page)
 
     refresh_header()
     page.add(header_holder, nav_holder, body)
-    show("Notices")
+    saved_tab = page.client_storage.get("student_tab")
+    show(saved_tab if saved_tab in [n for n, _ in sections] else "Notices")

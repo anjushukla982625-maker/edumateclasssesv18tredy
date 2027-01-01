@@ -2,7 +2,7 @@
 # Anyone can read these. Only drivers can change them (see supabase_setup.sql).
 from services import db, storage
 
-DEFAULT_NAME = "Tuition App"
+DEFAULT_NAME = "D2 Learning Hub"
 
 
 def get_settings():

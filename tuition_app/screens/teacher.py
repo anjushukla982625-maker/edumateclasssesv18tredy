@@ -4,9 +4,11 @@
 import traceback
 from services import api
 import flet as ft
+from screens.theme import reveal_body
+from services.messages import friendly
 from screens import test_sets
 from services import auth, db, storage
-from screens.theme import (retry_card, empty_state, current_bg, BG, TEXT, MUTED, RED, ACCENT, FIELD, header, card, section_title,
+from screens.theme import (confirm, toast, loading, retry_card, empty_state, current_bg, BG, TEXT, MUTED, RED, ACCENT, FIELD, header, card, section_title,
                            field, primary_button, link_button, section_nav, card_grid,
                            flush_reveals, avatar_widget)
 from screens.notices import notices_view
@@ -32,7 +34,7 @@ DRIVER_SECTIONS = [
     ("Account", ft.Icons.PERSON),
 ]
 
-BROWSER_NO_PATH = ("The browser preview can't send files. "
+BROWSER_NO_PATH = ("Uploads work in the Android app. Open it on your phone to upload. "
                    "Test uploads on the phone app.")
 
 
@@ -218,7 +220,7 @@ def teacher_view(page, session, on_logout):
         except Exception as ex:
             traceback.print_exc()
             uploads_count.value = ""
-            uploads_list.controls = [ft.Text(f"Could not load: {str(ex)[:150]}", color=RED)]
+            uploads_list.controls = [ft.Text(f"Could not load: {friendly(ex)}", color=RED)]
             return
 
         query = (pdf_query.value or "").strip().lower()
@@ -239,7 +241,7 @@ def teacher_view(page, session, on_logout):
                 ft.Icons.PICTURE_AS_PDF, ACCENT, p["title"], p["b2_key"],
                 f"Storage: {status}", download_line,
                 trailing=ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED, tooltip="Delete PDF",
-                                       on_click=lambda e, pid=p["id"], k=p["b2_key"]: delete_pdf(pid, k)),
+                                       on_click=lambda e, pid=p["id"], k=p["b2_key"]: confirm(page, "Delete this PDF?", "Students will no longer see it.", lambda: delete_pdf(pid, k))),
             ))
         uploads_list.controls = items
 
@@ -251,7 +253,7 @@ def teacher_view(page, session, on_logout):
         except Exception as ex:
             traceback.print_exc()
             upload_msg.color = RED
-            upload_msg.value = f"Delete failed: {str(ex)[:150]}"
+            upload_msg.value = f"Delete failed: {friendly(ex)}"
         refresh_pdfs()
         page.update()
 
@@ -262,7 +264,7 @@ def teacher_view(page, session, on_logout):
             exists = storage.files_exist(known_keys)
         except Exception as ex:
             upload_msg.color = RED
-            upload_msg.value = f"Storage check failed: {str(ex)[:150]}"
+            upload_msg.value = f"Storage check failed: {friendly(ex)}"
             page.update()
             return
         for key in known_keys:
@@ -295,6 +297,7 @@ def teacher_view(page, session, on_logout):
                                     title=title_f.value.strip(), subject=folder)
             upload_msg.color = ACCENT
             upload_msg.value = f"Uploaded: {folder}/{chosen['name']}"
+            toast(page, f"Uploaded {folder}/{chosen['name']}")
             title_f.value = ""
             chosen["path"] = None
             chosen["name"] = None
@@ -303,7 +306,7 @@ def teacher_view(page, session, on_logout):
         except Exception as ex:
             traceback.print_exc()
             upload_msg.color = RED
-            upload_msg.value = f"Upload failed: {str(ex)[:200]}"
+            upload_msg.value = f"Upload failed: {friendly(ex)}"
         refresh_pdfs()
         page.update()
 
@@ -328,7 +331,7 @@ def teacher_view(page, session, on_logout):
         except Exception as ex:
             traceback.print_exc()
             tests_count.value = ""
-            tests_list.controls = [ft.Text(f"Could not load: {str(ex)[:150]}", color=RED)]
+            tests_list.controls = [ft.Text(f"Could not load: {friendly(ex)}", color=RED)]
             return
         tests_count.value = f"{len(scores)} test result(s)"
         items = []
@@ -347,7 +350,7 @@ def teacher_view(page, session, on_logout):
             try:
                 api.review_answer(token, answer_id, correct)
             except Exception as ex:
-                review_list.controls.insert(0, ft.Text(f"Not saved: {str(ex)[:150]}", color=RED))
+                review_list.controls.insert(0, ft.Text(f"Not saved: {friendly(ex)}", color=RED))
                 page.update()
                 return
             refresh_reviews()
@@ -362,7 +365,7 @@ def teacher_view(page, session, on_logout):
                              "select=*&question_type=eq.short&teacher_ok=is.null&given=neq.&order=id&limit=30",
                              token)
         except Exception as ex:
-            review_list.controls = [ft.Text(f"Could not load: {str(ex)[:150]}", color=RED)]
+            review_list.controls = [ft.Text(f"Could not load: {friendly(ex)}", color=RED)]
             return
         verdict = {True: "right", False: "wrong", None: "not checked"}
         review_list.controls = [card(
@@ -411,7 +414,7 @@ def teacher_view(page, session, on_logout):
                     editing["id"] = None
                 refresh_questions()
             except Exception as ex:
-                question_list.controls.insert(0, ft.Text(f"Not deleted: {str(ex)[:150]}", color=RED))
+                question_list.controls.insert(0, ft.Text(f"Not deleted: {friendly(ex)}", color=RED))
             page.update()
         return handler
 
@@ -425,7 +428,7 @@ def teacher_view(page, session, on_logout):
                 primary_button("Delete", delete_q(q["id"]), icon=ft.Icons.DELETE),
             ) for q in qs] or [empty_state("No questions yet.", ft.Icons.QUIZ)]
         except Exception as ex:
-            question_list.controls = [ft.Text(f"Could not load: {str(ex)[:150]}", color=RED)]
+            question_list.controls = [ft.Text(f"Could not load: {friendly(ex)}", color=RED)]
         if e:
             page.update()
 
@@ -464,38 +467,41 @@ def teacher_view(page, session, on_logout):
         except Exception as ex:
             traceback.print_exc()
             q_msg.color = RED
-            q_msg.value = f"Failed: {str(ex)[:200]}"
+            q_msg.value = f"Failed: {friendly(ex)}"
         page.update()
 
-    def tests_view():
-        refresh_tests()
-        refresh_reviews()
-        refresh_questions()
-        return [
-            card(section_title("Add a question"), q_type, q_f,
-                 a_f, b_f, c_f, d_f, correct_dd,
-                 short_ans_f, q_msg,
-                 primary_button("Add question", add_question, icon=ft.Icons.ADD)),
-            card(section_title("All questions"), question_list,
-                 primary_button("Refresh", refresh_questions, icon=ft.Icons.REFRESH)),
-            card(section_title("Answers to check"), review_list,
-                 primary_button("Refresh", refresh_reviews, icon=ft.Icons.REFRESH)),
-            card(section_title("Test results"), tests_count, tests_list,
-                 primary_button("Refresh", refresh_tests, icon=ft.Icons.REFRESH)),
-        ]
 
     # ---------- Students ----------
+    def set_access(uid, disabled):
+        from screens.theme import confirm, toast
+        def do_it():
+            try:
+                db.update("profiles", f"id=eq.{uid}", {"disabled": disabled}, token)
+                toast(page, "Access removed." if disabled else "Access restored.", ok=True)
+            except Exception as ex:
+                traceback.print_exc()
+                toast(page, f"Could not change access: {friendly(ex)}", ok=False)
+            refresh_students()
+            page.update()
+        if disabled:
+            confirm(page, "Remove this student's access?",
+                    "They will not be able to sign in until you restore it.", do_it,
+                    yes_text="Remove")
+        else:
+            do_it()
+
     def refresh_students(e=None):
         try:
             names, roles = _names(token)
             downloads = db.select("downloads", "select=pdf_id,user_id", token)
             scores = db.select("scores", "select=user_id,score,total,taken_at&order=taken_at.desc", token)
-            logins = {p["id"]: p.get("last_login")
-                      for p in db.select("profiles", "select=id,last_login", token)}
+            profiles_by_id = {p["id"]: p for p in
+                              db.select("profiles", "select=id,last_login,institution,class_name,disabled", token)}
+            logins = {pid: p.get("last_login") for pid, p in profiles_by_id.items()}
         except Exception as ex:
             traceback.print_exc()
             students_count.value = ""
-            students_list.controls = [ft.Text(f"Could not load: {str(ex)[:150]}", color=RED)]
+            students_list.controls = [ft.Text(f"Could not load: {friendly(ex)}", color=RED)]
             return
 
         students = sorted([uid for uid, role in roles.items() if role == "student"],
@@ -506,12 +512,21 @@ def teacher_view(page, session, on_logout):
             items.append(empty_state("No students yet.", ft.Icons.PEOPLE))
         for uid in students:
             pdf_count = len({d["pdf_id"] for d in downloads if d["user_id"] == uid})
+            prof = profiles_by_id.get(uid, {})
             mine = [s for s in scores if s["user_id"] == uid]
             last = (f"Last test: {mine[0]['score']} / {mine[0]['total']}" if mine else "No test yet")
+            where = {"tuition": "Tuition", "college": "Not tuition student"}.get(prof.get("institution"), "Not set")
             items.append(_row(ft.Icons.PERSON, ACCENT, names.get(uid, "Unnamed"),
+                              f"{where} · {prof.get('class_name') or 'No class'}",
                               f"{pdf_count} PDF(s) downloaded",
                               f"{len(mine)} test(s) done. {last}",
                               f"Last login: {_when(logins.get(uid)) or 'never'}"))
+            if prof.get("disabled"):
+                items.append(ft.Text("Access is OFF. This student cannot sign in.", color=RED, size=12))
+            items.append(primary_button(
+                "Restore access" if prof.get("disabled") else "Remove access",
+                lambda e, u=uid, off=not prof.get("disabled"): set_access(u, off),
+                icon=ft.Icons.PERSON_ADD if prof.get("disabled") else ft.Icons.PERSON_REMOVE))
         students_list.controls = items
 
     def students_view():
@@ -525,7 +540,7 @@ def teacher_view(page, session, on_logout):
             ok, detail = fn()
         except Exception as ex:
             traceback.print_exc()
-            ok, detail = False, str(ex)[:150]
+            ok, detail = False, friendly(ex)
         system_out.controls.append(_row(
             ft.Icons.CHECK_CIRCLE if ok else ft.Icons.ERROR, ACCENT if ok else RED, name, detail))
         page.update()
@@ -564,7 +579,7 @@ def teacher_view(page, session, on_logout):
             except Exception as ex:
                 traceback.print_exc()
                 msg.color = RED
-                msg.value = f"Picture upload failed: {str(ex)[:200]}"
+                msg.value = f"Picture upload failed: {friendly(ex)}"
                 page.update()
                 return
 
@@ -574,7 +589,7 @@ def teacher_view(page, session, on_logout):
         except Exception as ex:
             traceback.print_exc()
             msg.color = RED
-            msg.value = f"Could not save profile: {str(ex)[:200]}"
+            msg.value = f"Could not save profile: {friendly(ex)}"
             page.update()
             return
 
@@ -609,9 +624,10 @@ def teacher_view(page, session, on_logout):
             new_f.value = ""
             msg.color = ACCENT
             msg.value = "Password changed."
+            toast(page, "Password changed")
         except Exception as ex:
             msg.color = RED
-            msg.value = str(ex)
+            msg.value = friendly(ex)
         page.update()
 
     def send_reset(e):
@@ -675,6 +691,7 @@ def teacher_view(page, session, on_logout):
     options = DRIVER_SECTIONS if is_driver else TEACHER_SECTIONS
 
     def show(name):
+        page.client_storage.set("teacher_tab", name)
         msg.value = ""
         body.controls = [ft.ProgressRing(color=ACCENT)]
         nav_holder.content = section_nav(options, show, selected=name)
@@ -691,9 +708,11 @@ def teacher_view(page, session, on_logout):
                 controls = [retry_card("Offline: showing saved data where available.",
                                        lambda: show(name))] + list(controls)
         body.controls = list(controls) + [msg]
+        reveal_body(page, body)
         page.update()
         flush_reveals(page)
 
     refresh_header()
     page.add(header_holder, nav_holder, body)
-    show("Notices")
+    saved_tab = page.client_storage.get("teacher_tab")
+    show(saved_tab if saved_tab in [n for n, _ in options] else "Notices")

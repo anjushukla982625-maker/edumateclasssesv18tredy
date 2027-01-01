@@ -165,6 +165,7 @@ export async function addTestQuestion(c: Caller, b: any) {
     options,
     marks,
     shuffle_options: b.shuffle_options !== false,
+    required: b.required !== false,
   }).select("id").single();
   if (error) throw new HttpError(500, "Could not save the question. Please try again.");
 
@@ -186,6 +187,7 @@ export async function publishTest(c: Caller, b: any) {
   requireRole(c, "teacher");
   const test = await loadTest(Number(b.test_id));
   const publish = b.publish === true;
+  if (publish && test.archived) throw new HttpError(400, "Restore the test before publishing it.");
   if (publish) {
     const { data: qs } = await admin.from("test_questions").select("marks").eq("test_id", test.id);
     const sum = round2((qs ?? []).reduce((s: number, q: any) => s + Number(q.marks), 0));
@@ -227,7 +229,7 @@ export async function startTest(c: Caller, b: any) {
   if (!qs?.length) throw new HttpError(400, "This test has no questions yet.");
 
   const questions = qs.map((q: any) => {
-    const base = { id: q.id, position: q.position, question_type: q.question_type, prompt: q.prompt, marks: q.marks };
+    const base = { id: q.id, position: q.position, question_type: q.question_type, prompt: q.prompt, marks: q.marks, required: q.required !== false };
     if (q.question_type === "mcq") {
       const order = mcqOrder(q, attemptId);
       return { ...base, options: order.map((i) => q.options[i]) };
@@ -424,7 +426,9 @@ export async function listTestQuestions(c: Caller, b: any) {
       else if (q.question_type === "match") {
         answer = (q.options.left as string[]).map((l, i) => `${l} → ${q.options.right[i]}`).join("; ");
       } else answer = (k.accepted_answers ?? []).join(" / ");
-      return { id: q.id, question_type: q.question_type, prompt: q.prompt, marks: Number(q.marks), answer_text: answer };
+      return { id: q.id, question_type: q.question_type, prompt: q.prompt, marks: Number(q.marks), answer_text: answer,
+        required: q.required !== false, shuffle_options: q.shuffle_options !== false, options: q.options,
+        answer_raw: k.answer ?? null, accepted: k.accepted_answers ?? [], marking_points: k.marking_points ?? "" };
     }),
   };
 }
@@ -481,4 +485,33 @@ export async function markTestAnswer(c: Caller, b: any) {
   const { error: e3 } = await admin.from("scores").update({ score }).eq("attempt_id", attemptId);
   if (e3) throw new HttpError(500, "Could not update the score. Save again.");
   return { score };
+}
+
+
+// ---------- Teacher: delete a test (only if no student has taken it) ----------
+export async function deleteTest(c: Caller, b: any) {
+  requireRole(c, "teacher");
+  const test = await loadTest(Number(b.test_id));
+  const [scores, exits] = await Promise.all([
+    admin.from("scores").select("id", { count: "exact", head: true }).eq("test_id", test.id),
+    admin.from("test_exits").select("id", { count: "exact", head: true }).eq("test_id", test.id),
+  ]);
+  if ((scores.count ?? 0) > 0 || (exits.count ?? 0) > 0) {
+    throw new HttpError(400, "Students have already taken this test, so it can't be deleted. Archive it instead.");
+  }
+  const { error } = await admin.from("test_sets").delete().eq("id", test.id);
+  if (error) throw new HttpError(500, "Could not delete the test. Please try again.");
+  return { ok: true };
+}
+
+// ---------- Teacher: archive or restore a test (archived tests are never shown to students) ----------
+export async function archiveTest(c: Caller, b: any) {
+  requireRole(c, "teacher");
+  const test = await loadTest(Number(b.test_id));
+  const archive = b.archive === true;
+  const { error } = await admin.from("test_sets")
+    .update({ archived: archive, published: archive ? false : test.published })
+    .eq("id", test.id);
+  if (error) throw new HttpError(500, "Could not update the test.");
+  return { archived: archive };
 }

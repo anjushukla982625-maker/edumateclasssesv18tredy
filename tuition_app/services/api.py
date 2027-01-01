@@ -27,12 +27,6 @@ def call(action, token, timeout=60, **payload):
     return r.json()
 
 
-def submit_test(token, attempt_id, answers, question_ids=None):
-    """Safe to call again with the same attempt_id if the first call failed."""
-    return call("submit-test", token, attempt_id=attempt_id, answers=answers,
-                question_ids=question_ids)
-
-
 def add_question(token, question, question_type, answer=None, answer_text=None,
                  option_a=None, option_b=None, option_c=None, option_d=None, question_id=None):
     return call("add-question", token, question=question, question_type=question_type,

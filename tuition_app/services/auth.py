@@ -70,7 +70,7 @@ def auth_headers(token=None):
 
 def _load_profile(token, uid):
     r = requests.get(
-        f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,full_name,avatar_key,class_name",
+        f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,full_name,avatar_key,class_name,institution,disabled",
         headers=auth_headers(token),
         timeout=15,
     )
@@ -79,6 +79,8 @@ def _load_profile(token, uid):
     rows = r.json()
     if not rows:
         raise ValueError("No profile found. Ask your teacher to set up your account.")
+    if rows[0].get("disabled"):
+        raise ValueError("This account has been removed. Please contact your teacher.")
     return {
         "token": token,
         "uid": uid,
@@ -86,6 +88,7 @@ def _load_profile(token, uid):
         "name": rows[0].get("full_name") or uid,
         "avatar_key": rows[0].get("avatar_key"),
         "class_name": rows[0].get("class_name"),
+        "institution": rows[0].get("institution"),
     }
 
 
@@ -165,4 +168,67 @@ def change_password_with_email(session, email, current_password, new_password):
         raise ValueError("That email is not your account.")
     if not change_password(data["access_token"], new_password):
         raise ValueError("Could not change the password. Try again.")
+    return True
+
+
+def _readable(r):
+    try:
+        body = r.json()
+        return (body.get("msg") or body.get("message") or body.get("error_description")
+                or body.get("error") or body.get("code") or "Something went wrong.")
+    except Exception:
+        return "Something went wrong. Please try again."
+
+
+def sign_up(email, password, full_name, institution=None, class_name=None):
+    """Creates a student account. Supabase emails a 6-digit code that must be entered before login works."""
+    data = {"full_name": full_name, "self_signup": "true"}
+    if institution:
+        data["institution"] = institution      # 'tuition' or 'college'
+    if class_name:
+        data["class_name"] = class_name
+    r = requests.post(
+        f"{SUPABASE_URL}/auth/v1/signup",
+        headers=auth_headers(),
+        json={"email": email, "password": password, "data": data},
+        timeout=15,
+    )
+    if r.status_code not in (200, 201):
+        raise ValueError(_readable(r))
+    return True
+
+
+def verify_sign_up(email, code):
+    """Verify the signup email using the six-digit email OTP."""
+    code = str(code or "").strip()
+    if not email:
+        raise ValueError("Enter the email address used to create the account.")
+    if len(code) != 6 or not code.isdigit():
+        raise ValueError("Enter the six-digit code from the email.")
+
+    r = requests.post(
+        f"{SUPABASE_URL}/auth/v1/verify",
+        headers=auth_headers(),
+        json={"type": "signup", "email": email.strip(), "token": code},
+        timeout=15,
+    )
+    if r.status_code != 200:
+        # Preserve Supabase's useful error (e.g. expired token / already verified)
+        # so a 400/403 can be diagnosed instead of being reported as a generic bad code.
+        raise ValueError(f"Email verification failed ({r.status_code}): {_readable(r)}")
+    data = r.json()
+    if not data.get("user"):
+        raise ValueError("Supabase accepted the code but did not return a user record.")
+    return True
+
+
+def resend_sign_up(email):
+    r = requests.post(
+        f"{SUPABASE_URL}/auth/v1/resend",
+        headers=auth_headers(),
+        json={"type": "signup", "email": email},
+        timeout=15,
+    )
+    if r.status_code not in (200, 204):
+        raise ValueError(_readable(r))
     return True

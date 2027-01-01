@@ -3,7 +3,7 @@ import threading
 import time
 import flet as ft
 from services import auth, db, storage
-from screens.theme import apply_theme, hour_color
+from screens.theme import apply_theme
 from screens import test_sets
 from services.version import check_for_update
 from services.network import is_online
@@ -17,21 +17,10 @@ from screens.teacher import teacher_view
 def main(page: ft.Page):
     apply_theme(page)
     db.store = page.client_storage
-    auth.on_rotate = lambda t: page.client_storage.set("refresh_token", t)
-    page.title = "Tuition App"
+    auth.on_rotate = None                      # sessions are never saved to the phone
+    page.client_storage.remove("refresh_token")  # remove any login saved by an older version
+    page.title = "D2 Learning Hub"
 
-    def follow_the_clock(shown):
-        while True:
-            time.sleep(60)
-            if hour_color() != shown:
-                shown = hour_color()
-                try:
-                    apply_theme(page)
-                    page.update()
-                except Exception:
-                    return          # the app was closed
-
-    threading.Thread(target=follow_the_clock, args=(hour_color(),), daemon=True).start()
     page.padding = 16
     page.scroll = ft.ScrollMode.AUTO
     page.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
@@ -60,9 +49,6 @@ def main(page: ft.Page):
         if not login_lock.acquire(blocking=False):
             return
         storage.set_token(session["token"])
-        saved = auth.refresh_token_of(session["token"])
-        if saved:
-            page.client_storage.set("refresh_token", saved)
         welcome_view(page, session, lambda: go_home(session))
 
     def show_login():
@@ -70,19 +56,7 @@ def main(page: ft.Page):
         page.update()
 
     def open_app():
-        saved = page.client_storage.get("refresh_token")
-        if saved:
-            try:
-                session = auth.resume(saved)
-            except Exception:
-                offline_view(page, start)
-                return
-            if session:
-                login_lock.acquire(blocking=False)
-                storage.set_token(session["token"])
-                go_home(session)
-                return
-            page.client_storage.remove("refresh_token")
+        # Always start at the login screen. The session lives only while the app is running.
         show_login()
 
     def start():
