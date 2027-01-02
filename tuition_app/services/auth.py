@@ -1,234 +1,279 @@
-# services/auth.py - email login, profile loading, password change (email + current password), reset.
+"""Login, sign-up, passwords and sessions, through Firebase Authentication (Google's REST API).
+
+The same public names as before so screens keep working.
+Errors are ValueError subclasses, so existing screens that catch ValueError still work.
+"""
 import threading
 import time
+
 import requests
-from config import SUPABASE_URL, SUPABASE_ANON_KEY
 
+from services.firebase_config import IDENTITY_URL, TOKEN_URL, FIREBASE_API_KEY, FIRESTORE_URL
+from services.fb_firestore import to_fields, from_document
 
-_sessions = {}              # first access token -> the latest tokens for that login
+TIMEOUT = 15
+_sessions = {}          # access token -> {"refresh", "expires", "uid"}
 _refresh_lock = threading.Lock()
-on_rotate = None             # main.py sets this to save each new refresh token
+_account_lock = threading.Lock()   # stops the account check running during a password change
+
+SESSION_ENDED = "You were logged out because your session ended. Please sign in again."
+ACCOUNT_REMOVED = "Your account was removed. Please contact your teacher."
+DEAD_CODES = {"USER_NOT_FOUND", "USER_DISABLED", "TOKEN_EXPIRED", "INVALID_ID_TOKEN",
+              "INVALID_REFRESH_TOKEN"}
+on_rotate = None        # kept for compatibility; sessions are not saved to the phone
 
 
-def resume(refresh_token):
-    """Signs in with a saved token. None means it is no longer valid; network errors raise."""
-    r = requests.post(f"{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token",
-                      headers=auth_headers(), json={"refresh_token": refresh_token}, timeout=15)
-    if r.status_code in (400, 401, 403):
+class AuthError(ValueError):
+    """A problem the user can fix: wrong password, unverified email, and so on."""
+
+
+class NetworkError(ValueError):
+    """No connection to Firebase."""
+
+
+MESSAGES = {
+    "EMAIL_EXISTS": "An account with this email already exists.",
+    "INVALID_PASSWORD": "Wrong email or password.",
+    "EMAIL_NOT_FOUND": "Wrong email or password.",
+    "INVALID_LOGIN_CREDENTIALS": "Wrong email or password.",
+    "USER_DISABLED": "This account has been removed. Please contact your teacher.",
+    "TOO_MANY_ATTEMPTS_TRY_LATER": "Too many attempts. Wait a few minutes and try again.",
+    "WEAK_PASSWORD": "The password must be at least 6 characters.",
+    "INVALID_EMAIL": "That email address is not valid.",
+    "INVALID_ID_TOKEN": "Your session has ended. Please sign in again.",
+    "TOKEN_EXPIRED": "Your session has ended. Please sign in again.",
+}
+
+
+def _post(url, body, params=None):
+    try:
+        r = requests.post(url, params={"key": FIREBASE_API_KEY, **(params or {})},
+                          json=body, timeout=TIMEOUT)
+    except requests.RequestException as e:
+        raise NetworkError("No internet connection. Check your connection and try again.") from e
+    return r
+
+
+def _raise_for(r):
+    """Turns a failed Google response into a friendly AuthError."""
+    code = ""
+    try:
+        code = r.json().get("error", {}).get("message", "")
+    except ValueError:
+        pass
+    key = code.split(" ")[0].split(":")[0].strip()
+    raise AuthError(MESSAGES.get(key, "Something went wrong. Please try again."))
+
+
+def _ok(r):
+    if r.status_code != 200:
+        _raise_for(r)
+    return r.json()
+
+
+def _firestore(method, path, token, body=None):
+    try:
+        r = requests.request(method, f"{FIRESTORE_URL}/{path}",
+                             headers={"Authorization": f"Bearer {token}"},
+                             json=body, timeout=TIMEOUT)
+    except requests.RequestException as e:
+        raise NetworkError("No internet connection. Check your connection and try again.") from e
+    return r
+
+
+def _load_profile(token, uid):
+    r = _firestore("GET", f"profiles/{uid}", token)
+    if r.status_code == 404:
         return None
-    r.raise_for_status()
-    data = r.json()
-    _remember(data)
-    if on_rotate:
-        on_rotate(data["refresh_token"])
-    return _load_profile(data["access_token"], data["user"]["id"])
+    if r.status_code != 200:
+        raise AuthError("Could not load your profile. Please try again.")
+    return from_document(r.json())
 
 
-def refresh_token_of(token):
-    return _sessions.get(token, {}).get("refresh")
+def _session_from(id_token, refresh_token, expires_in, uid, profile):
+    return {
+        "token": id_token,
+        "uid": uid,
+        "role": profile.get("role"),
+        "full_name": profile.get("full_name"),
+        "name": profile.get("full_name") or "Student",     # the screens use this key
+        "avatar_key": profile.get("avatar_key"),
+        "class_name": profile.get("class_name"),
+        "institution": profile.get("institution"),
+        "refresh": refresh_token,
+        "expires": time.time() + int(expires_in or 3600),
+    }
 
 
-def sign_out():
-    _sessions.clear()
+def _sign_in(email, password):
+    return _ok(_post(f"{IDENTITY_URL}/accounts:signInWithPassword",
+                     {"email": email, "password": password, "returnSecureToken": True}))
 
 
-def _remember(data):
-    _sessions[data["access_token"]] = {
-        "access": data["access_token"], "refresh": data["refresh_token"],
-        "expires": time.time() + data.get("expires_in", 3600)}
+def _is_verified(id_token):
+    data = _ok(_post(f"{IDENTITY_URL}/accounts:lookup", {"idToken": id_token}))
+    users = data.get("users", [])
+    return bool(users and users[0].get("emailVerified"))
+
+
+def login(email, password):
+    """Email and password login. Returns a session dict or raises AuthError."""
+    data = _sign_in(email, password)
+    uid, id_token = data["localId"], data["idToken"]
+    if not _is_verified(id_token):
+        raise AuthError("Please verify your email first. Open the link we sent you, then sign in.")
+    profile = _load_profile(id_token, uid)
+    if not profile:
+        raise AuthError("No profile found. Ask your teacher to set up your account.")
+    if profile.get("disabled"):
+        raise AuthError("This account has been removed. Please contact your teacher.")
+    session = _session_from(id_token, data["refreshToken"], data.get("expiresIn"), uid, profile)
+    _sessions[id_token] = {"refresh": session["refresh"], "expires": session["expires"], "uid": uid}
+    _firestore("PATCH", f"profiles/{uid}?updateMask.fieldPaths=last_login", id_token,
+               to_fields({"last_login": _now_iso()}))
+    return session
+
+
+def _error_code(r):
+    try:
+        return r.json().get("error", {}).get("message", "").split(" ")[0].strip()
+    except (ValueError, AttributeError):
+        return ""
 
 
 def current(token):
-    """Returns a fresh access token for this login, renewing it shortly before it expires."""
+    """Returns a fresh access token, renewing it shortly before it expires.
+    Screens keep passing the token from login; the newest one is looked up here."""
     s = _sessions.get(token)
     if not s:
         return token
     with _refresh_lock:
         if time.time() > s["expires"] - 120:
             try:
-                r = requests.post(f"{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token",
-                                  headers=auth_headers(), json={"refresh_token": s["refresh"]}, timeout=15)
+                r = requests.post(TOKEN_URL, params={"key": FIREBASE_API_KEY},
+                                  data={"grant_type": "refresh_token", "refresh_token": s["refresh"]},
+                                  timeout=TIMEOUT)
                 if r.status_code == 200:
                     d = r.json()
-                    s.update(access=d["access_token"], refresh=d["refresh_token"],
-                             expires=time.time() + d.get("expires_in", 3600))
-                    if on_rotate:
-                        on_rotate(s["refresh"])
+                    s["refresh"] = d["refresh_token"]
+                    s["expires"] = time.time() + int(d.get("expires_in", 3600))
+                    s["token"] = d["id_token"]
+                    _sessions[s["token"]] = s
+                elif _error_code(r) in DEAD_CODES:
+                    s["dead"] = True
             except requests.RequestException:
                 pass        # no internet: keep the old token and try again next time
-        return s["access"]
+        return s.get("token", token)
 
 
-def auth_headers(token=None):
-    token = current(token)
-    return {
-        "apikey": SUPABASE_ANON_KEY,
-        "Authorization": f"Bearer {token or SUPABASE_ANON_KEY}",
-        "Content-Type": "application/json",
-    }
-
-
-def _load_profile(token, uid):
-    r = requests.get(
-        f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,full_name,avatar_key,class_name,institution,disabled",
-        headers=auth_headers(token),
-        timeout=15,
-    )
-    if r.status_code != 200:
-        raise ValueError(f"Profile lookup failed ({r.status_code}): {r.text[:200]}")
-    rows = r.json()
-    if not rows:
-        raise ValueError("No profile found. Ask your teacher to set up your account.")
-    if rows[0].get("disabled"):
-        raise ValueError("This account has been removed. Please contact your teacher.")
-    return {
-        "token": token,
-        "uid": uid,
-        "role": rows[0]["role"],
-        "name": rows[0].get("full_name") or uid,
-        "avatar_key": rows[0].get("avatar_key"),
-        "class_name": rows[0].get("class_name"),
-        "institution": rows[0].get("institution"),
-    }
-
-
-def _touch_last_login(token, uid):
-    """Records the time of this login on the student's profile."""
-    from datetime import datetime, timezone
-    try:
-        requests.patch(
-            f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}",
-            headers=auth_headers(token),
-            json={"last_login": datetime.now(timezone.utc).isoformat()},
-            timeout=15,
-        )
-    except Exception:
-        pass
-
-
-def login(email, password):
-    """Email and password login. Returns a session dict or raises ValueError."""
-    r = requests.post(
-        f"{SUPABASE_URL}/auth/v1/token?grant_type=password",
-        headers=auth_headers(),
-        json={"email": email, "password": password},
-        timeout=15,
-    )
-    if r.status_code != 200:
+def check_session(token):
+    """Asks the server if this login is still valid.
+    Returns None if it is (or if we cannot tell, e.g. no internet), else the reason to log out."""
+    with _account_lock:
+        s = _sessions.get(token)
+        if not s:
+            return None
+        fresh = current(token)
+        if s.get("dead"):
+            return SESSION_ENDED
         try:
-            body = r.json()
-            detail = body.get("error_description") or body.get("msg") or str(body)
-        except Exception:
-            detail = r.text[:200]
-        raise ValueError(f"Login failed ({r.status_code}): {detail}")
-    data = r.json()
-    _remember(data)
-    uid = data["user"]["id"]
-    profile = _load_profile(data["access_token"], uid)
-    _touch_last_login(data["access_token"], uid)
-    return profile
+            r = _post(f"{IDENTITY_URL}/accounts:lookup", {"idToken": fresh})
+            if r.status_code != 200:
+                return SESSION_ENDED if _error_code(r) in DEAD_CODES else None
+            users = r.json().get("users") or []
+            if not users or users[0].get("disabled"):
+                return ACCOUNT_REMOVED
+            r = _firestore("GET", f"profiles/{s['uid']}", fresh)
+            if r.status_code == 404:
+                return ACCOUNT_REMOVED
+            if r.status_code == 200 and (from_document(r.json()) or {}).get("disabled"):
+                return ACCOUNT_REMOVED
+        except (NetworkError, ValueError):
+            return None
+        return None
+
+
+def sign_up(email, password, full_name, institution=None, class_name=None):
+    """Creates the login and the profile, then emails a verification link.
+    The student can sign in only after opening that link."""
+    data = _ok(_post(f"{IDENTITY_URL}/accounts:signUp",
+                     {"email": email, "password": password, "returnSecureToken": True}))
+    uid, id_token = data["localId"], data["idToken"]
+    _ok(_post(f"{IDENTITY_URL}/accounts:sendOobCode",
+              {"requestType": "VERIFY_EMAIL", "idToken": id_token}))
+    profile = {
+        "role": "student",
+        "full_name": (full_name or "").strip() or "Student",
+        "institution": institution if institution in ("tuition", "college") else None,
+        "class_name": (class_name or "").strip() or None,
+        "disabled": False,
+        "created_at": _now_iso(),
+    }
+    r = _firestore("PATCH", f"profiles/{uid}", id_token, to_fields(profile))
+    if r.status_code != 200:
+        raise AuthError("Your account was made but the profile could not be saved. "
+                        "Ask your teacher to check it.")
+    return True
+
+
+def resend_sign_up(email, password=None):
+    """Sends the verification link again. Needs the password, because Firebase needs a login to send it."""
+    if not password:
+        raise AuthError("Enter your password to get a new link.")
+    data = _sign_in(email, password)
+    _ok(_post(f"{IDENTITY_URL}/accounts:sendOobCode",
+              {"requestType": "VERIFY_EMAIL", "idToken": data["idToken"]}))
+    return True
 
 
 def send_password_reset(email):
-    """Emails a reset link to a real address."""
-    r = requests.post(
-        f"{SUPABASE_URL}/auth/v1/recover",
-        headers=auth_headers(),
-        json={"email": email},
-        timeout=15,
-    )
-    return r.status_code in (200, 204)
+    """Sends a reset link. Always looks successful, so people cannot find out which emails have accounts."""
+    r = _post(f"{IDENTITY_URL}/accounts:sendOobCode", {"requestType": "PASSWORD_RESET", "email": email})
+    if r.status_code != 200:
+        try:
+            key = r.json().get("error", {}).get("message", "").split(" ")[0]
+        except ValueError:
+            key = ""
+        if key != "EMAIL_NOT_FOUND":
+            _raise_for(r)
+    return True
 
 
 def change_password(token, new_password):
-    r = requests.put(
-        f"{SUPABASE_URL}/auth/v1/user",
-        headers=auth_headers(token),
-        json={"password": new_password},
-        timeout=15,
-    )
+    """Changes the password of the signed-in user. Returns True on success."""
+    r = _post(f"{IDENTITY_URL}/accounts:update", {"idToken": token, "password": new_password,
+                                                  "returnSecureToken": True})
     return r.status_code == 200
 
 
 def change_password_with_email(session, email, current_password, new_password):
-    """Proves it is the same account by logging in with email + current password,
-    then sets the new password. Raises ValueError with a clear message."""
+    """Proves it is the same account with email + current password, then sets the new password."""
     if not email:
-        raise ValueError("Enter your email.")
-    r = requests.post(
-        f"{SUPABASE_URL}/auth/v1/token?grant_type=password",
-        headers=auth_headers(),
-        json={"email": email, "password": current_password},
-        timeout=15,
-    )
-    if r.status_code != 200:
-        raise ValueError("Email or current password is wrong.")
-    data = r.json()
-    if data["user"]["id"] != session["uid"]:
-        raise ValueError("That email is not your account.")
-    if not change_password(data["access_token"], new_password):
-        raise ValueError("Could not change the password. Try again.")
-    return True
-
-
-def _readable(r):
+        raise AuthError("Enter your email.")
     try:
-        body = r.json()
-        return (body.get("msg") or body.get("message") or body.get("error_description")
-                or body.get("error") or body.get("code") or "Something went wrong.")
-    except Exception:
-        return "Something went wrong. Please try again."
-
-
-def sign_up(email, password, full_name, institution=None, class_name=None):
-    """Creates a student account. Supabase emails a 6-digit code that must be entered before login works."""
-    data = {"full_name": full_name, "self_signup": "true"}
-    if institution:
-        data["institution"] = institution      # 'tuition' or 'college'
-    if class_name:
-        data["class_name"] = class_name
-    r = requests.post(
-        f"{SUPABASE_URL}/auth/v1/signup",
-        headers=auth_headers(),
-        json={"email": email, "password": password, "data": data},
-        timeout=15,
-    )
-    if r.status_code not in (200, 201):
-        raise ValueError(_readable(r))
+        data = _sign_in(email, current_password)
+    except AuthError:
+        raise AuthError("Email or current password is wrong.")
+    if data["localId"] != session["uid"]:
+        raise AuthError("That email is not your account.")
+    with _account_lock:
+        r = _post(f"{IDENTITY_URL}/accounts:update",
+                  {"idToken": data["idToken"], "password": new_password, "returnSecureToken": True})
+        if r.status_code != 200:
+            raise AuthError("Could not change the password. Try again.")
+        # Changing the password cancels the old tokens, so switch this login to the new ones.
+        d, mine = r.json(), _sessions.get(session["token"])
+        if mine and d.get("idToken"):
+            mine.update(token=d["idToken"], refresh=d["refreshToken"],
+                        expires=time.time() + int(d.get("expiresIn", 3600)))
+            _sessions[d["idToken"]] = mine
     return True
 
 
-def verify_sign_up(email, code):
-    """Verify the signup email using the six-digit email OTP."""
-    code = str(code or "").strip()
-    if not email:
-        raise ValueError("Enter the email address used to create the account.")
-    if len(code) != 6 or not code.isdigit():
-        raise ValueError("Enter the six-digit code from the email.")
-
-    r = requests.post(
-        f"{SUPABASE_URL}/auth/v1/verify",
-        headers=auth_headers(),
-        json={"type": "signup", "email": email.strip(), "token": code},
-        timeout=15,
-    )
-    if r.status_code != 200:
-        # Preserve Supabase's useful error (e.g. expired token / already verified)
-        # so a 400/403 can be diagnosed instead of being reported as a generic bad code.
-        raise ValueError(f"Email verification failed ({r.status_code}): {_readable(r)}")
-    data = r.json()
-    if not data.get("user"):
-        raise ValueError("Supabase accepted the code but did not return a user record.")
+def sign_out():
+    _sessions.clear()
     return True
 
 
-def resend_sign_up(email):
-    r = requests.post(
-        f"{SUPABASE_URL}/auth/v1/resend",
-        headers=auth_headers(),
-        json={"type": "signup", "email": email},
-        timeout=15,
-    )
-    if r.status_code not in (200, 204):
-        raise ValueError(_readable(r))
-    return True
+def _now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

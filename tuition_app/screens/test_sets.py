@@ -8,7 +8,7 @@ import uuid
 import flet as ft
 from services.messages import friendly
 
-from screens.theme import ACCENT, RED, BG, CARD, FIELD, TEXT, MUTED, BORDER, primary_button, _once, toast, confirm, loading
+from screens.theme import ACCENT, RED, CARD, FIELD, TEXT, MUTED, BORDER, primary_button, _once, toast, confirm, loading
 from services import api, db
 
 LETTERS = ["a", "b", "c", "d"]
@@ -457,13 +457,12 @@ def teacher_tests(page, token, show):
     def show_results(test_id, title):
         box = ft.Column(spacing=8)
         try:
-            scores = db.select("scores",
-                               f"select=user_id,score,total,exit_count,flagged,auto_submitted"
-                               f"&test_id=eq.{test_id}", token)
-            ids = [s["user_id"] for s in scores]
+            # test_id is a number in the database, so it is matched here rather than in the query
+            scores = [s for s in db.select("scores", "select=*", token)
+                      if str(s.get("test_id")) == str(test_id)]
             names = {}
-            if ids:
-                profs = db.select("profiles", "select=id,full_name&id=in.(" + ",".join(ids) + ")", token)
+            if scores:
+                profs = db.select("profiles", "select=id,full_name", token)
                 names = {p["id"]: p.get("full_name") or "Student" for p in profs}
         except Exception as ex:
             traceback.print_exc()

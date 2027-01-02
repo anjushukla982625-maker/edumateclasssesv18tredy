@@ -1,5 +1,5 @@
-# services/settings.py - app name and logo, stored in Supabase (table app_settings).
-# Anyone can read these. Only drivers can change them (see supabase_setup.sql).
+# services/settings.py - app name and logo (Firestore document app_settings/1).
+# Anyone can read these. Only drivers can change them (see firebase/firestore.rules).
 from services import db, storage
 
 DEFAULT_NAME = "D2 Learning Hub"

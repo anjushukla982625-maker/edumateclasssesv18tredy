@@ -11,7 +11,7 @@ from screens.theme import toast, confirm
 from services.messages import friendly
 from screens import test_sets
 from services import auth, db, storage
-from screens.theme import (retry_card, empty_state, current_bg, BG, TEXT, MUTED, RED, ACCENT, header, card, section_title,
+from screens.theme import (retry_card, empty_state, current_bg, TEXT, MUTED, RED, ACCENT, header, card, section_title,
                            field, primary_button, link_button, section_nav, card_grid,
                            flush_reveals, avatar_widget)
 from screens.notices import notices_view
@@ -23,9 +23,7 @@ STUDENT_SECTIONS = [
     ("Notices", ft.Icons.CAMPAIGN),
     ("PDFs", ft.Icons.PICTURE_AS_PDF),
     ("Tests", ft.Icons.QUIZ),
-    ("Timetable", ft.Icons.SCHEDULE),
     ("Teachers", ft.Icons.GROUP),
-    ("Fees", ft.Icons.PAYMENT),
     ("Attendance", ft.Icons.EVENT_AVAILABLE),
     ("Videos", ft.Icons.VIDEO_LIBRARY),
     ("Account", ft.Icons.PERSON),
@@ -57,9 +55,7 @@ def student_view(page, session, on_logout):
     body = card_grid()
     nav_holder = ft.Container()
     header_holder = ft.Container()
-    # Only tuition students get the Fees section.
-    sections = [s for s in STUDENT_SECTIONS
-                if not (s[0] == "Fees" and session.get("institution") != "tuition")]
+    sections = STUDENT_SECTIONS
 
     # ---------- Account fields ----------
     name_f = field("Your name", value=session["name"])
@@ -373,9 +369,7 @@ def student_view(page, session, on_logout):
                                         session.get("class_name"), session.get("institution")),
         "PDFs": pdfs_view,
         "Tests": lambda: test_sets.student_tests(page, token, session, show),
-        "Timetable": lambda: batch2.timetable(page, token, False, show),
         "Teachers": lambda: batch2.teachers_student(page, token),
-        "Fees": lambda: batch2.fees_student(page, token, session["uid"]),
         "Attendance": lambda: batch2.attendance_student(page, token, session["uid"]),
         "Videos": lambda: batch2.videos(page, token, False, show),
         "Account": account_view,

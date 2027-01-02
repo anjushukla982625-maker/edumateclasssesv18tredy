@@ -1,0 +1,6 @@
+"""Firebase project settings. The web API key is public by design; restrict it in Google Cloud Console."""
+FIREBASE_PROJECT_ID = "airweight-f372b"
+FIREBASE_API_KEY = "AIzaSyBvSXq1zFM0_1XsFy--sm8nqCghR8o0EH8"
+IDENTITY_URL = "https://identitytoolkit.googleapis.com/v1"
+TOKEN_URL = "https://securetoken.googleapis.com/v1/token"
+FIRESTORE_URL = f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents"

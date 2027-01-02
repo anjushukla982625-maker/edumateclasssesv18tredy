@@ -1,6 +1,6 @@
 # services/storage.py - uploads, deletes, checks and download links. The server does the work.
 import requests
-from config import SUPABASE_URL, SUPABASE_ANON_KEY
+from config import STORAGE_URL, SUPABASE_ANON_KEY
 from services.api import call, ApiError
 from services.auth import current
 
@@ -62,11 +62,11 @@ def check_connection():
 def get_download_link(key_name):
     """Returns a link that works for 1 hour. The server counts the download."""
     r = requests.post(
-        f"{SUPABASE_URL}/functions/v1/sign-link",
+        STORAGE_URL,
         headers={"apikey": SUPABASE_ANON_KEY,
                  "Authorization": f"Bearer {current(_token())}",
                  "Content-Type": "application/json"},
-        json={"key": key_name},
+        json={"action": "sign-link", "key": key_name},
         timeout=20,
     )
     if r.status_code != 200:
@@ -82,9 +82,9 @@ def upload_logo(local_path, ext):
 def public_link(key_name):
     """Link for the public school logo. Works before login."""
     r = requests.post(
-        f"{SUPABASE_URL}/functions/v1/sign-link",
+        STORAGE_URL,
         headers={"apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json"},
-        json={"key": key_name},
+        json={"action": "sign-link", "key": key_name},
         timeout=20,
     )
     if r.status_code != 200:

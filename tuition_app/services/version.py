@@ -1,23 +1,19 @@
-# services/version.py - asks Supabase for the newest build. If the check fails, the app opens normally.
+# services/version.py - reads the newest build from Firestore (app_versions/android).
+# If the check fails, the app opens normally.
 import requests
-from config import SUPABASE_URL, SUPABASE_ANON_KEY, APP_BUILD, APP_PLATFORM
+from config import APP_BUILD
+from services.firebase_config import FIRESTORE_URL
+from services.fb_firestore import from_document
 
 
 def check_for_update():
     try:
-        r = requests.get(
-            f"{SUPABASE_URL}/rest/v1/app_versions?platform=eq.{APP_PLATFORM}"
-            "&select=latest_build,min_build,latest_version,download_url,message&limit=1",
-            headers={"apikey": SUPABASE_ANON_KEY,
-                     "Authorization": f"Bearer {SUPABASE_ANON_KEY}"},
-            timeout=8,
-        )
-        rows = r.json() if r.status_code == 200 else []
+        r = requests.get(f"{FIRESTORE_URL}/app_versions/android", timeout=8)
+        row = from_document(r.json()) if r.status_code == 200 else None
     except Exception:
         return None
-    if not rows:
+    if not row or "min_build" not in row or "latest_build" not in row:
         return None
-    row = rows[0]
     return {
         **row,
         "forced": APP_BUILD < row["min_build"],

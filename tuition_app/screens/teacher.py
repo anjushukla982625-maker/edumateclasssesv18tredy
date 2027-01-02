@@ -8,7 +8,7 @@ from screens.theme import reveal_body
 from services.messages import friendly
 from screens import test_sets
 from services import auth, db, storage
-from screens.theme import (confirm, toast, loading, retry_card, empty_state, current_bg, BG, TEXT, MUTED, RED, ACCENT, FIELD, header, card, section_title,
+from screens.theme import (confirm, toast, retry_card, empty_state, current_bg, TEXT, MUTED, RED, ACCENT, FIELD, header, card, section_title,
                            field, primary_button, link_button, section_nav, card_grid,
                            flush_reveals, avatar_widget)
 from screens.notices import notices_view
@@ -20,16 +20,13 @@ TEACHER_SECTIONS = [
     ("Tests", ft.Icons.QUIZ),
     ("Students", ft.Icons.PEOPLE),
     ("Teachers", ft.Icons.GROUP),
-    ("Fees", ft.Icons.PAYMENT),
     ("Attendance", ft.Icons.EVENT_AVAILABLE),
-    ("Timetable", ft.Icons.SCHEDULE),
     ("Videos", ft.Icons.VIDEO_LIBRARY),
     ("Account", ft.Icons.PERSON),
 ]
 DRIVER_SECTIONS = [
     ("Notices", ft.Icons.CAMPAIGN),
     ("Teachers", ft.Icons.GROUP),
-    ("Timetable", ft.Icons.SCHEDULE),
     ("System", ft.Icons.SETTINGS),
     ("Account", ft.Icons.PERSON),
 ]
@@ -515,7 +512,7 @@ def teacher_view(page, session, on_logout):
             prof = profiles_by_id.get(uid, {})
             mine = [s for s in scores if s["user_id"] == uid]
             last = (f"Last test: {mine[0]['score']} / {mine[0]['total']}" if mine else "No test yet")
-            where = {"tuition": "Tuition", "college": "Not tuition student"}.get(prof.get("institution"), "Not set")
+            where = {"tuition": "Tuition", "college": "College"}.get(prof.get("institution"), "Not set")
             items.append(_row(ft.Icons.PERSON, ACCENT, names.get(uid, "Unnamed"),
                               f"{where} · {prof.get('class_name') or 'No class'}",
                               f"{pdf_count} PDF(s) downloaded",
@@ -676,14 +673,12 @@ def teacher_view(page, session, on_logout):
 
     # ---------- Section switching ----------
     builders = {
-        "Notices": lambda: notices_view(page, token, session["uid"], True, show, None),
+        "Notices": lambda: notices_view(page, token, session["uid"], not is_driver, show, None),
         "PDFs": pdfs_view,
         "Students": students_view,
         "Teachers": lambda: batch2.teachers_student(page, token),
-        "Fees": lambda: batch2.fees_staff(page, token, show),
         "Tests": lambda: test_sets.teacher_tests(page, token, show),
         "Attendance": lambda: batch2.attendance_staff(page, token, show),
-        "Timetable": lambda: batch2.timetable(page, token, not is_driver, show, session["uid"], session["name"]),
         "Videos": lambda: batch2.videos(page, token, not is_driver, show),
         "System": system_view,
         "Account": account_view,

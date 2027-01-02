@@ -21,12 +21,6 @@ def notices_view(page, token, uid, can_post, rerender, class_name=None, institut
         title_f = field("Notice title")
         text_f = field("Notice text", multiline=True, min_lines=2)
         class_f = field("For class, e.g. Class 10 (empty = everyone)")
-        audience_f = ft.Dropdown(
-            label="Who should see it", value="all", border_radius=10,
-            options=[ft.dropdown.Option(key="all", text="Everyone"),
-                     ft.dropdown.Option(key="tuition", text="Tuition students only"),
-                     ft.dropdown.Option(key="college", text="Not tuition students only")],
-        )
         status = ft.Text(color=MUTED)
 
         def post(e):
@@ -40,7 +34,7 @@ def notices_view(page, token, uid, can_post, rerender, class_name=None, institut
                     "title": title_f.value.strip(),
                     "body": (text_f.value or "").strip(),
                     "class_name": (class_f.value or "").strip() or None,
-                    "audience": audience_f.value or "all",
+                    "audience": "all",
                     "posted_by": uid,
                 }, token)
             except Exception as ex:
@@ -53,7 +47,7 @@ def notices_view(page, token, uid, can_post, rerender, class_name=None, institut
 
         controls.append(card(
             section_title("Post a notice"),
-            title_f, text_f, class_f, audience_f, status,
+            title_f, text_f, class_f, status,
             primary_button("Post notice", post, icon=ft.Icons.CAMPAIGN),
         ))
 
@@ -74,6 +68,9 @@ def notices_view(page, token, uid, can_post, rerender, class_name=None, institut
         n for n in rows
         if for_me(n) and (not n.get("class_name") or n.get("class_name") == class_name)
     ]
+    # The offline screen shows this saved list, so keep only this user's notices in it.
+    if not can_post and db.store is not None:
+        db.store.set("cache.last.notices", visible)
     if not visible:
         controls.append(empty_state("No notices yet.", ft.Icons.CAMPAIGN))
 
@@ -92,7 +89,7 @@ def notices_view(page, token, uid, can_post, rerender, class_name=None, institut
         if n.get("class_name"):
             footer.append(ft.Text(f"For: {n['class_name']}", size=11, color=ACCENT))
         if n.get("audience") in ("tuition", "college"):
-            label = "Tuition only" if n["audience"] == "tuition" else "Not tuition only"
+            label = "Tuition only" if n["audience"] == "tuition" else "College only"
             footer.append(ft.Text(label, size=11, color=ACCENT))
         if can_post:
             footer.append(ft.IconButton(icon=ft.Icons.DELETE, icon_color=RED,

@@ -56,32 +56,6 @@ create policy "read notices" on notices for select to authenticated using (
   )
 );
 
--- ---------- 5. FEES: teachers and TUITION students only ----------
--- Remove every existing policy on fees first, so no old policy can still let college students in.
-do $$
-declare p record;
-begin
-  for p in select policyname from pg_policies where schemaname = 'public' and tablename = 'fees' loop
-    execute format('drop policy %I on public.fees', p.policyname);
-  end loop;
-end $$;
-
-alter table fees enable row level security;
-
-create policy "teachers manage fees" on fees for all to authenticated
-  using (public.is_teacher())
-  with check (public.is_teacher());
-
--- Only TUITION students can read their own fees. College students and students with no type cannot.
-create policy "tuition students read own fees" on fees for select to authenticated
-  using (
-    student_id = auth.uid()
-    and exists (
-      select 1 from profiles p
-      where p.id = auth.uid() and p.institution = 'tuition' and not p.disabled
-    )
-  );
-
 -- ---------- 6. Students cannot change their own role, institution, class or access ----------
 -- Without this, a college student could edit their own profile to become "tuition" and see Fees.
 create or replace function public.protect_profile_fields() returns trigger

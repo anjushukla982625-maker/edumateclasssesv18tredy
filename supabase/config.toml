@@ -7,3 +7,12 @@ verify_jwt = false
 
 [functions.reset-page]
 verify_jwt = false
+
+# Storage actions. Login is a Firebase token, which Supabase cannot verify itself,
+# so the function checks the Firebase login. verify_jwt must be off for this reason.
+[functions.storage]
+verify_jwt = false
+
+# Test actions. Checks the Firebase login itself, like the storage function.
+[functions.tests]
+verify_jwt = false

@@ -1,0 +1,119 @@
+rules_version = '2';
+
+// Roles come from the profiles collection. Everything not listed below is closed.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function myProfile() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+    }
+
+    function myRole() {
+      return signedIn() ? myProfile().role : '';
+    }
+
+    function isTeacher() {
+      return signedIn() && myRole() == 'teacher';
+    }
+
+    function isStaff() {
+      return signedIn() && (myRole() == 'teacher' || myRole() == 'driver');
+    }
+
+    function isDriver() {
+      return signedIn() && myRole() == 'driver';
+    }
+
+    function isActiveStudent() {
+      return signedIn() && myRole() == 'student' && myProfile().disabled == false;
+    }
+
+    // A student may change their own profile, but never their role, institution,
+    // class or access. Only a teacher can change those.
+    function keepsProtectedFields() {
+      return request.resource.data.role == resource.data.role
+        && request.resource.data.institution == resource.data.institution
+        && request.resource.data.class_name == resource.data.class_name
+        && request.resource.data.disabled == resource.data.disabled;
+    }
+
+    match /profiles/{uid} {
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role == 'student'
+        && request.resource.data.disabled == false;
+      // Your own profile, any teacher's profile, or everything for staff.
+      allow read: if signedIn() && (request.auth.uid == uid || resource.data.role == 'teacher' || isStaff());
+      allow update: if signedIn() && request.auth.uid == uid && keepsProtectedFields()
+        || isTeacher() && resource.data.role == 'student' && request.resource.data.role == 'student';
+      allow delete: if false;
+    }
+
+    // The app name and logo are shown before login, so anyone can read them. Only drivers change them.
+    match /app_settings/{id} {
+      allow read: if true;
+      allow write: if isDriver();
+    }
+
+    // Newest app build, read by the update check before login. Nobody writes it from the app.
+    match /app_versions/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Active students can read all notices. The app shows each student only their own,
+    // so never put private information in a notice.
+    match /notices/{id} {
+      allow read: if isStaff() || isActiveStudent();
+      allow create, update, delete: if isTeacher();
+    }
+
+    match /attendance/{id} {
+      allow read: if isTeacher() || (isActiveStudent() && resource.data.student_id == request.auth.uid);
+      allow create, update, delete: if isTeacher();
+    }
+
+    // Shown on the Teachers screen. The app never writes it.
+    match /subjects/{id} {
+      allow read: if isStaff() || isActiveStudent();
+    }
+
+    match /pdfs/{id} {
+      allow read: if isTeacher() || isActiveStudent();
+      allow write: if isTeacher();
+    }
+
+    match /videos/{id} {
+      allow read: if isTeacher() || isActiveStudent();
+      allow write: if isTeacher();
+    }
+
+    // Students download PDFs by recording it for themselves.
+    match /downloads/{id} {
+      allow read: if isTeacher() || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.user_id == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // Test answers stay hidden. Students cannot read the questions collection.
+    // The grading server (phase 3) is what lets students take tests.
+    match /questions/{id} {
+      allow read, write: if isTeacher();
+    }
+
+    match /attempt_answers/{id} {
+      allow read: if isTeacher() || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if false;   // answers are written by the grading server only
+      allow update, delete: if false;
+    }
+
+    match /scores/{id} {
+      allow read: if isTeacher() || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if false;   // scores are written by the grading server only
+      allow update, delete: if false;
+    }
+  }
+}

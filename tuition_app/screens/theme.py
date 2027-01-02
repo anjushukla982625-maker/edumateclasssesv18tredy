@@ -1,5 +1,4 @@
 # screens/theme.py - shared colors, widgets, the header with a round photo, and animations.
-import datetime
 import threading
 import time
 import os
@@ -138,30 +137,38 @@ def field(label, **kwargs):
 
 
 def _once(handler):
-    """Prevent duplicate submissions without adding a full-screen overlay."""
+    """Ignores extra taps while the action runs, and greys the button out.
+    It does not touch the page overlay, so nothing can be left on top of the screen."""
     lock = _threading.Lock()
 
     def run(e):
         if not lock.acquire(blocking=False):
             return
-        control = e.control
-        was_disabled = getattr(control, "disabled", False)
+        btn = e.control
         try:
-            control.disabled = True
-            control.update()
-            handler(e)
-        except Exception as ex:
-            traceback.print_exc()
-            e.page.open(ft.SnackBar(ft.Text(friendly(ex))))
-        finally:
+            # Press animation: shrink, then spring back.
+            btn.animate_scale = ft.Animation(120, ft.AnimationCurve.EASE_OUT)
+            btn.scale = 0.94
+            btn.update()
+            _time.sleep(0.12)
+            btn.scale = 1
+            btn.disabled = True
+            btn.opacity = 0.6
+            btn.update()
             try:
-                control.disabled = was_disabled
-                control.update()
+                handler(e)
+            except Exception as ex:
+                traceback.print_exc()
+                toast(e.page, friendly(ex), ok=False)
+        finally:
+            btn.disabled = False
+            btn.opacity = 1
+            try:
+                btn.update()
             except Exception:
                 pass
             lock.release()
     return run
-
 
 def primary_button(text, on_click, icon=None, color=ACCENT):
     on_click = _once(on_click)
@@ -174,7 +181,21 @@ def primary_button(text, on_click, icon=None, color=ACCENT):
         elevation=0,
         height=44,
         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10),
-                             padding=ft.padding.symmetric(horizontal=18, vertical=10)),
+                             padding=ft.padding.symmetric(horizontal=18, vertical=10),
+                             overlay_color=ft.Colors.with_opacity(0.25, ft.Colors.ON_PRIMARY)),
+    )
+
+
+def block_button(text, on_click):
+    """A full-width button drawn as one clickable box, so a tap on the words counts too."""
+    return ft.Container(
+        content=ft.Text(text, color=ft.Colors.ON_PRIMARY, weight=ft.FontWeight.W_600),
+        alignment=ft.alignment.center,
+        height=44,
+        border_radius=10,
+        bgcolor=ACCENT,
+        ink=True,
+        on_click=_once(on_click),
     )
 
 
@@ -372,13 +393,11 @@ def friendly(ex):
 
 def toast(page, text, ok=True):
     """Short message at the bottom of the screen: green for success, red for a problem."""
-    page.snack_bar = ft.SnackBar(
+    page.open(ft.SnackBar(
         content=ft.Text(text, color="#ffffff"),
         bgcolor=SUCCESS if ok else "#b91c1c",
         duration=3000,
-    )
-    page.snack_bar.open = True
-    page.update()
+    ))
 
 
 def confirm(page, title, message, on_yes, yes_text="Delete"):

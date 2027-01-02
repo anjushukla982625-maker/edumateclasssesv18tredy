@@ -20,8 +20,6 @@ def offline_view(page, retry):
     page.update()
     rows = [("Saved notice", " | ".join(str(v) for k, v in n.items()
              if v and k != "id" and not k.endswith(("_id", "_by", "_at")))) for n in db.saved("notices")[:10]]
-    rows += [("Saved class", f"{c.get('day', '')} {c.get('start_time', '')} {c.get('subject', '')} {c.get('class_name') or ''}")
-             for c in db.saved("subjects")[:30]]
     for kind, text in rows:
         page.add(ft.Text(f"{kind}: {text}", color=TEXT))
     page.scroll = ft.ScrollMode.AUTO
